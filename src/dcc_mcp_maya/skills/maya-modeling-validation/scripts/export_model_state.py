@@ -14,7 +14,7 @@ _MAX_OBJECTS = 128
 
 _HISTORY_ATTRIBUTES = {
     "loft": ("degree", "uniform", "close", "sectionSpans"),
-    "revolve": ("segments", "startSweep", "endSweep", "axis"),
+    "revolve": ("sections", "startSweep", "endSweep", "axis"),
     "polyExtrudeFace": ("localTranslateX", "localTranslateY", "localTranslateZ", "thickness", "keepFacesTogether"),
     "polyExtrudeEdge": ("localTranslateX", "localTranslateY", "localTranslateZ", "thickness"),
     "polyBevel": ("offset", "segments", "autoFit", "mergeVertices"),
@@ -22,6 +22,7 @@ _HISTORY_ATTRIBUTES = {
     "polyBevel3": ("offset", "segments", "autoFit", "mergeVertices"),
     "polyMirrorFace": ("axis", "axisDirection", "cutMesh", "mergeMode", "mergeThreshold", "axisPos"),
 }
+_HISTORY_ALIASES = {"revolve": {"segments": "sections"}}
 
 
 def _number(value: Any) -> float:
@@ -150,6 +151,9 @@ def _history(cmds: Any, transform: str) -> List[Dict[str, Any]]:
                     readback[attribute] = _number(value) if isinstance(value, (int, float)) else value
                 except (TypeError, ValueError):
                     readback[attribute] = value
+        for alias, native in _HISTORY_ALIASES.get(str(node_type), {}).items():
+            if native in readback:
+                readback[alias] = readback[native]
         evidence.append({"node": node_name, "type": str(node_type), "parameters": readback})
     return evidence
 

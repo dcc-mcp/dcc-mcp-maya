@@ -14,8 +14,7 @@ metadata:
     stage: validation
     version: "1.0.0"
     tags: [maya, modeling, validation, model-state, reference-fit, topology, uv, materials]
-    search-hint: "Maya modeling state validation topology UV materials hierarchy reference fit fixed view review operation readback"
-    search-aliases: [modeling validation, geometry acceptance, mesh readback, reference driven modeling, cross-DCC modeling]
+    search-hint: "Maya modeling state validation topology UV materials hierarchy reference fit fixed view review operation readback, modeling validation, geometry acceptance, mesh readback, reference driven modeling, cross-DCC modeling"
     intent: "Validate Maya modeling results with structured state exports and repeatable review evidence."
     preconditions:
       - type: software
@@ -44,14 +43,16 @@ parameters and operation readback.
 
 1. Run typed authoring tools from `maya-primitives`, `maya-mesh-ops`, and
    `maya-uv-ops`.
-2. Call `export_model_state` on the modeled transforms.
-3. Call `verify_modeling_operation` for the operation that needs explicit
+2. Activate the validation group with `activate_group("validation")` before
+   invoking any tool from this skill.
+3. Call `export_model_state` on the modeled transforms.
+4. Call `verify_modeling_operation` for the operation that needs explicit
    native parameter and postcondition evidence.
-4. Use `align_reference` with `apply=false` to inspect a bounded proposal, then
+5. Use `align_reference` with `apply=false` to inspect a bounded proposal, then
    repeat it with `apply=true` when the proposal is accepted.
-5. Call `capture_model_review` with a named camera and fixed frame for
+6. Call `capture_model_review` with a named camera and fixed frame for
    repeatable visual evidence.
-6. Pass `context.state` to Core `validate_scene_vs_spec`.
+7. Pass `context.state` to Core `validate_scene_vs_spec`.
 
 Incomplete Maya queries are marked in `state.unavailable` and set
 `state.partial=true`. Review and operation reports retain the failing query,
