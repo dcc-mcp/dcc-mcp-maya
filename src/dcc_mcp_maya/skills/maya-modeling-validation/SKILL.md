@@ -50,10 +50,14 @@ parameters and operation readback.
    native parameter and postcondition evidence.
 5. Use `align_reference` with `apply=false` to inspect a bounded proposal, then
    repeat it with `apply=true` when the proposal is accepted.
+   If readback or tolerance validation fails and Maya cannot report the undo
+   item name, inspect the receipt and recover or explicitly accept the remaining
+   scene edit before continuing.
 6. After `apply=true`, re-export the modeled transforms and replace
    `context.state` before acceptance validation.
 7. Call `capture_model_review` with a named camera and fixed frame for
-   repeatable visual evidence.
+   repeatable visual evidence. `object_names` records the requested scope as
+   metadata and does not isolate or reframe the rendered camera.
 8. Pass the current `context.state` to Core `validate_scene_vs_spec`.
 
 Incomplete Maya queries are marked in `state.unavailable` or

@@ -201,7 +201,7 @@ def test_export_model_state_reads_native_revolve_sections_and_segment_alias():
     history = result["context"]["state"]["objects"][0]["native_history"][0]
     assert history["parameters"]["sections"] == 8
     assert history["parameters"]["segments"] == 8
-    assert "revolve1.segments" not in [call.args[0] for call in cmds.getAttr.call_args_list]
+    assert "revolve1.segments" not in [call[0][0] for call in cmds.getAttr.call_args_list]
 
 
 def test_export_model_state_records_every_mesh_shape_on_a_transform():
@@ -308,6 +308,8 @@ def test_capture_model_review_uses_a_distinct_sanitized_output_name_per_call():
     assert calls[0]["output_name"] == "model_review_first"
     assert calls[1]["output_name"] == "model_review_second"
     assert first["context"]["evidence"]["output_name"] != second["context"]["evidence"]["output_name"]
+    assert "requested_scope" in first["context"]["evidence"]
+    assert "object_names" not in first["context"]["evidence"]
 
 
 def test_align_reference_is_read_only_until_apply_is_requested():
@@ -420,7 +422,7 @@ def test_verify_modeling_operation_reads_lathe_sections_and_segments_alias():
     )
 
     assert result["context"]["status"] == "pass", result
-    assert "revolve1.segments" not in [call.args[0] for call in cmds.getAttr.call_args_list]
+    assert "revolve1.segments" not in [call[0][0] for call in cmds.getAttr.call_args_list]
 
 
 def test_verify_modeling_operation_compares_native_tuple_with_json_axis():
@@ -476,6 +478,7 @@ def test_verify_modeling_operation_keeps_unreadable_parameters_unknown():
 def test_verify_modeling_operation_checks_array_count_with_instance_names():
     cmds = MagicMock()
     cmds.objExists.return_value = True
+    cmds.ls.side_effect = lambda name, long=True: ["|{}".format(name)]
 
     result = load_and_call(
         "maya-modeling-validation/scripts/verify_modeling_operation.py",
@@ -492,9 +495,28 @@ def test_verify_modeling_operation_checks_array_count_with_instance_names():
     assert evidence["expected_count"] == 5
 
 
+def test_verify_modeling_operation_accepts_distinct_resolved_array_instances():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    cmds.ls.side_effect = lambda name, long=True: ["|group|{}".format(name)]
+
+    result = load_and_call(
+        "maya-modeling-validation/scripts/verify_modeling_operation.py",
+        cmds,
+        object_name="body",
+        operation="array",
+        expected={"count": 2},
+        instance_names=["bodyA", "bodyB"],
+    )
+
+    assert result["context"]["status"] == "pass", result
+    assert result["context"]["evidence"]["resolved_paths"] == ["|group|bodyA", "|group|bodyB"]
+
+
 def test_verify_modeling_operation_rejects_duplicate_array_instances():
     cmds = MagicMock()
     cmds.objExists.return_value = True
+    cmds.ls.side_effect = lambda name, long=True: ["|bodyA"]
 
     result = load_and_call(
         "maya-modeling-validation/scripts/verify_modeling_operation.py",
@@ -506,8 +528,98 @@ def test_verify_modeling_operation_rejects_duplicate_array_instances():
     )
 
     assert result["context"]["status"] == "unknown", result
-    assert result["context"]["evidence"]["duplicate_names"] == ["bodyA"]
+    assert result["context"]["evidence"]["duplicate_paths"] == ["|bodyA"]
     assert "distinct" in result["context"]["actionable_error"]
+
+
+def test_verify_modeling_operation_rejects_unsupported_expected_parameters():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+
+    result = load_and_call(
+        "maya-modeling-validation/scripts/verify_modeling_operation.py",
+        cmds,
+        object_name="body",
+        operation="bevel",
+        expected={"offest": 0.25},
+    )
+
+    assert result["success"] is False, result
+    assert result["context"]["unsupported"] == ["offest"]
+    cmds.listHistory.assert_not_called()
+
+
+def test_verify_modeling_operation_keeps_unreadable_history_nodes_explicit():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    cmds.listHistory.return_value = ["unreadable", "bevel1"]
+
+    def _node_type(node):
+        if node == "unreadable":
+            raise RuntimeError("type locked")
+        return "polyBevel3"
+
+    cmds.nodeType.side_effect = _node_type
+    cmds.getAttr.side_effect = lambda attribute: 0.5 if attribute.endswith(".offset") else 2
+
+    result = load_and_call(
+        "maya-modeling-validation/scripts/verify_modeling_operation.py",
+        cmds,
+        object_name="body",
+        operation="bevel",
+        expected={"offset": 0.25},
+    )
+
+    assert result["context"]["status"] == "unknown", result
+    assert result["context"]["evidence"]["unreadable_nodes"] == [
+        {"node": "unreadable", "error": "type locked"}
+    ]
+    assert "incomplete" in result["context"]["actionable_error"]
+
+
+def test_verify_modeling_operation_allows_a_fully_matching_history_node():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    cmds.listHistory.return_value = ["unreadable", "bevel1"]
+
+    def _node_type(node):
+        if node == "unreadable":
+            raise RuntimeError("type locked")
+        return "polyBevel3"
+
+    cmds.nodeType.side_effect = _node_type
+    cmds.getAttr.side_effect = lambda attribute: 0.25 if attribute.endswith(".offset") else 2
+
+    result = load_and_call(
+        "maya-modeling-validation/scripts/verify_modeling_operation.py",
+        cmds,
+        object_name="body",
+        operation="bevel",
+        expected={"offset": 0.25},
+    )
+
+    assert result["context"]["status"] == "pass", result
+    assert result["context"]["evidence"]["unreadable_nodes"] == [
+        {"node": "unreadable", "error": "type locked"}
+    ]
+
+
+def test_verify_modeling_operation_explains_missing_native_history_node():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    cmds.listHistory.return_value = ["notABevel"]
+    cmds.nodeType.return_value = "transform"
+
+    result = load_and_call(
+        "maya-modeling-validation/scripts/verify_modeling_operation.py",
+        cmds,
+        object_name="body",
+        operation="bevel",
+        expected={"offset": 0.25},
+    )
+
+    assert result["context"]["status"] == "unknown", result
+    assert "no matching" in result["context"]["actionable_error"]
 
 
 def test_verify_modeling_operation_requires_one_history_node_to_match_every_parameter():

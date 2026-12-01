@@ -146,6 +146,9 @@ TOOL_OVERRIDES: Dict[Tuple[str, str], ExecAffinity] = {
     # A deterministic review render is still render work and must not block the
     # host request thread while the Maya main-thread dispatcher processes it.
     ("maya-modeling-validation", "capture_model_review"): ("async", "main", 600),
+    # A bounded state export can query hierarchy and mesh evidence for 128
+    # transforms, so use the same observable job path as rig-state export.
+    ("maya-modeling-validation", "export_model_state"): ("async", "main", 60),
     # maya-render-farm — all async
     ("maya-render-farm", "get_render_job_status"): ("sync", "any", None),
     # maya-geometry
