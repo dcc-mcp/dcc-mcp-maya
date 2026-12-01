@@ -73,13 +73,15 @@ def _resolve_transform(cmds: Any, object_name: str) -> Optional[str]:
     return node
 
 
-def _mesh_shape(cmds: Any, transform: str) -> Optional[str]:
+def _mesh_shapes(cmds: Any, transform: str) -> Tuple[Optional[List[str]], Optional[str]]:
     shapes, available = _query(
         cmds, "listRelatives", transform, shapes=True, noIntermediate=True, type="mesh", fullPath=True
     )
-    if not available or not isinstance(shapes, (list, tuple)):
-        return None
-    return _first(shapes)
+    if not available:
+        return None, "mesh shape query unavailable"
+    if not isinstance(shapes, (list, tuple)):
+        return None, "Maya returned an invalid mesh shape list"
+    return [str(shape) for shape in shapes], None
 
 
 def _world_bounds(cmds: Any, transform: str) -> Optional[Dict[str, Any]]:
@@ -90,7 +92,6 @@ def _world_bounds(cmds: Any, transform: str) -> Optional[Dict[str, Any]]:
         return {
             "min": [_number(value) for value in values[:3]],
             "max": [_number(value) for value in values[3:6]],
-            "space": "world",
         }
     except (TypeError, ValueError):
         return None
@@ -130,18 +131,31 @@ def _non_manifold(cmds: Any, shape: str) -> Tuple[Optional[bool], bool, Optional
     return bool(findings), True, None
 
 
-def _history(cmds: Any, transform: str) -> List[Dict[str, Any]]:
+def _history(cmds: Any, transform: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     values, available = _query(cmds, "listHistory", transform, pruneDagObjects=True)
-    if not available or not isinstance(values, (list, tuple)):
-        return []
+    if not available:
+        return [], {
+            "available": False,
+            "complete": False,
+            "error": "Maya native history query unavailable",
+        }
+    if not isinstance(values, (list, tuple)):
+        return [], {
+            "available": False,
+            "complete": False,
+            "error": "Maya returned an invalid native history list",
+        }
     evidence: List[Dict[str, Any]] = []
+    errors: List[str] = []
     for node in values:
         node_name = str(node)
         node_type, type_available = _query(cmds, "nodeType", node_name)
         if not type_available:
+            errors.append("node type unavailable: {}".format(node_name))
             continue
         attributes = _HISTORY_ATTRIBUTES.get(str(node_type), ())
         readback: Dict[str, Any] = {}
+        unavailable: Dict[str, str] = {}
         for attribute in attributes:
             value, value_available = _query(cmds, "getAttr", "{}.{}".format(node_name, attribute))
             if value_available and not hasattr(value, "_mock_name"):
@@ -151,14 +165,29 @@ def _history(cmds: Any, transform: str) -> List[Dict[str, Any]]:
                     readback[attribute] = _number(value) if isinstance(value, (int, float)) else value
                 except (TypeError, ValueError):
                     readback[attribute] = value
+            else:
+                unavailable[attribute] = "native attribute readback unavailable"
+                errors.append("attribute unavailable: {}.{}".format(node_name, attribute))
         for alias, native in _HISTORY_ALIASES.get(str(node_type), {}).items():
             if native in readback:
                 readback[alias] = readback[native]
-        evidence.append({"node": node_name, "type": str(node_type), "parameters": readback})
-    return evidence
+            elif native in unavailable:
+                unavailable[alias] = unavailable[native]
+        evidence.append(
+            {
+                "node": node_name,
+                "type": str(node_type),
+                "parameters": readback,
+                "unavailable": unavailable,
+            }
+        )
+    readback_state = {"available": True, "complete": not errors}
+    if errors:
+        readback_state["errors"] = errors
+    return evidence, readback_state
 
 
-def _transform_state(cmds: Any, transform: str, unavailable: Set[str]) -> Dict[str, Any]:
+def _transform_state(cmds: Any, transform: str, unavailable: Set[str], partial_reasons: Set[str]) -> Dict[str, Any]:
     state: Dict[str, Any] = {"name": _short_name(transform), "transform": {"object_path": transform}}
     try:
         translation, ok_translation = _query(cmds, "xform", transform, query=True, worldSpace=True, translation=True)
@@ -182,13 +211,18 @@ def _transform_state(cmds: Any, transform: str, unavailable: Set[str]) -> Dict[s
             state["transform"]["scale_pivot"] = values[3:]
         except (TypeError, ValueError):
             pass
-    state["native_history"] = _history(cmds, transform)
+    history, history_readback = _history(cmds, transform)
+    state["native_history"] = history
+    state["native_history_readback"] = history_readback
+    if not history_readback["complete"]:
+        partial_reasons.add("native_history")
     return state
 
 
 def _mesh_state(cmds: Any, transform: str, shape: str, unavailable: Set[str]) -> Dict[str, Any]:
     state: Dict[str, Any] = {
         "name": _short_name(transform),
+        "shape": _short_name(shape),
         "uv_sets": 0,
         "material": None,
         "is_non_manifold": False,
@@ -243,10 +277,12 @@ def _mesh_state(cmds: Any, transform: str, shape: str, unavailable: Set[str]) ->
     return state
 
 
-def _resolve_targets(cmds: Any, object_names: Optional[List[str]], max_objects: int) -> Tuple[List[str], List[str]]:
+def _resolve_targets(
+    cmds: Any, object_names: Optional[List[str]], max_objects: int
+) -> Tuple[List[str], List[str], bool]:
     if object_names:
         if len(object_names) > _MAX_OBJECTS:
-            return [], ["object_names exceeds {} objects".format(_MAX_OBJECTS)]
+            return [], ["object_names exceeds {} objects".format(_MAX_OBJECTS)], False
         transforms: List[str] = []
         missing: List[str] = []
         for object_name in object_names:
@@ -255,21 +291,43 @@ def _resolve_targets(cmds: Any, object_names: Optional[List[str]], max_objects: 
                 missing.append(object_name)
             elif transform not in transforms:
                 transforms.append(transform)
-        return transforms, missing
+        return transforms, missing, False
     meshes, available = _query(cmds, "ls", type="mesh", long=True)
     if not available or not isinstance(meshes, (list, tuple)):
-        return [], ["Maya mesh inventory unavailable"]
+        return [], ["Maya mesh inventory unavailable"], False
     transforms = []
+    issues = []
+    truncated = False
     for shape in meshes:
         parent, parent_available = _query(cmds, "listRelatives", shape, parent=True, fullPath=True)
-        transform = _first(parent) if parent_available else None
+        if not parent_available:
+            issues.append("Maya parent discovery unavailable for {}".format(shape))
+            continue
+        transform = _first(parent)
+        if transform is None:
+            issues.append("Maya mesh has no discovered parent: {}".format(shape))
+            continue
         if transform and transform not in transforms:
+            if len(transforms) >= max_objects:
+                truncated = True
+                continue
             transforms.append(transform)
-    return transforms[:max_objects], []
+    return transforms, issues, truncated
 
 
-def _build_state(cmds: Any, transforms: Iterable[str]) -> Dict[str, Any]:
+def _build_state(
+    cmds: Any,
+    transforms: Iterable[str],
+    discovery_issues: Optional[List[str]] = None,
+    discovery_truncated: bool = False,
+) -> Dict[str, Any]:
     unavailable: Set[str] = set()
+    partial_reasons: Set[str] = set()
+    discovery_issues = list(discovery_issues or [])
+    if discovery_issues:
+        partial_reasons.add("discovery")
+    if discovery_truncated:
+        partial_reasons.add("scope_truncated")
     parts: List[str] = []
     hierarchy: List[str] = []
     meshes: List[Dict[str, Any]] = []
@@ -277,23 +335,38 @@ def _build_state(cmds: Any, transforms: Iterable[str]) -> Dict[str, Any]:
     for transform in transforms:
         parts.append(_short_name(transform))
         hierarchy.append(transform)
-        object_state = _transform_state(cmds, transform, unavailable)
+        object_state = _transform_state(cmds, transform, unavailable, partial_reasons)
         objects.append(object_state)
-        shape = _mesh_shape(cmds, transform)
-        if shape is not None:
-            meshes.append(_mesh_state(cmds, transform, shape, unavailable))
-        else:
+        shapes, shape_error = _mesh_shapes(cmds, transform)
+        if shape_error is not None:
+            object_state["mesh_readback"] = {"available": False, "error": shape_error}
             unavailable.add("parts")
-    return {
+        elif not shapes:
+            object_state["mesh_readback"] = {"available": True, "shapes": []}
+            unavailable.add("parts")
+        else:
+            object_state["mesh_readback"] = {"available": True, "shapes": shapes}
+            for shape in shapes:
+                meshes.append(_mesh_state(cmds, transform, shape, unavailable))
+    state = {
         "schema_name": SCHEMA_NAME,
         "schema_version": SCHEMA_VERSION,
-        "partial": bool(unavailable),
+        "partial": bool(unavailable or partial_reasons),
         "unavailable": sorted(unavailable),
         "parts": parts,
         "hierarchy": hierarchy,
         "meshes": meshes,
         "objects": objects,
     }
+    if partial_reasons:
+        state["partial_reasons"] = sorted(partial_reasons)
+    if discovery_issues or discovery_truncated:
+        state["discovery"] = {
+            "available": not discovery_issues,
+            "issues": discovery_issues,
+            "truncated": discovery_truncated,
+        }
+    return state
 
 
 def export_model_state(object_names: Optional[List[str]] = None, max_objects: int = 64) -> dict:
@@ -309,10 +382,10 @@ def export_model_state(object_names: Optional[List[str]] = None, max_objects: in
     try:
         import maya.cmds as cmds
 
-        transforms, issues = _resolve_targets(cmds, object_names, max_objects)
-        if issues:
+        transforms, issues, truncated = _resolve_targets(cmds, object_names, max_objects)
+        if issues and object_names is not None:
             return skill_error("Could not resolve modeling scope", "Maya modeling scope is incomplete", issues=issues)
-        state = _build_state(cmds, transforms)
+        state = _build_state(cmds, transforms, issues, truncated)
         return skill_success(
             "Maya modeling state exported",
             state=state,
