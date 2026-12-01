@@ -143,6 +143,9 @@ TOOL_OVERRIDES: Dict[Tuple[str, str], ExecAffinity] = {
     ("maya-render", "set_render_settings"): ("sync", "main", None),
     ("maya-render", "set_render_quality"): ("sync", "main", None),
     ("maya-render", "get_scene_render_stats"): ("sync", "main", None),
+    # A deterministic review render is still render work and must not block the
+    # host request thread while the Maya main-thread dispatcher processes it.
+    ("maya-modeling-validation", "capture_model_review"): ("async", "main", 600),
     # maya-render-farm — all async
     ("maya-render-farm", "get_render_job_status"): ("sync", "any", None),
     # maya-geometry

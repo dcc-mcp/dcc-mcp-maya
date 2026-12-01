@@ -26,7 +26,7 @@ class _RecordingPhase(_registration.RegistrationPhase):
 
 def test_default_registration_phases_are_ordered() -> None:
     names = [phase.name for phase in _registration.default_registration_phases()]
-    assert names == [
+    expected = [
         "core_builtin_actions",
         "strict_skill_scan",
         "metadata_driven_tools",
@@ -38,6 +38,9 @@ def test_default_registration_phases_are_ordered() -> None:
         "resources",
         "skill_catalog_ready",
     ]
+    if any(phase.name == "host_capabilities" for phase in _registration.get_standard_phases()):
+        expected.insert(expected.index("project_tools"), "host_capabilities")
+    assert names == expected
 
 
 def test_run_registration_phases_records_success_and_failure() -> None:
