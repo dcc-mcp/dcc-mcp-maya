@@ -28,7 +28,11 @@ def capture_model_review(
     object_names: Optional[List[str]] = None,
     return_base64: bool = True,
 ) -> dict:
-    """Render one fixed camera/frame review image and return structured evidence."""
+    """Render one fixed camera/frame image and record the requested scope as metadata.
+
+    ``object_names`` validates and records the intended review scope. It does
+    not isolate the objects or override the selected camera and frame.
+    """
     if isinstance(width, bool) or not isinstance(width, int) or not 1 <= width <= 4096:
         return skill_error("Invalid review width", "width must be an integer from 1 to 4096")
     if isinstance(height, bool) or not isinstance(height, int) or not 1 <= height <= 4096:
@@ -56,7 +60,7 @@ def capture_model_review(
                 "Model review capture failed",
                 result.get("message", "Maya render_frame failed"),
                 render_result=result,
-                object_names=object_names or [],
+                requested_scope=object_names or [],
             )
         render_context = result.get("context", {})
         return skill_success(
@@ -66,7 +70,7 @@ def capture_model_review(
                 "frame": render_context.get("frame"),
                 "width": render_context.get("width", width),
                 "height": render_context.get("height", height),
-                "object_names": object_names or [],
+                "requested_scope": object_names or [],
                 "fixed_view": True,
                 "output_name": output_name,
                 "output_path": render_context.get("output_path"),

@@ -35,19 +35,27 @@ def _compare(actual: Any, expected: Any) -> bool:
     return actual == expected
 
 
-def _read_history(cmds: Any, object_name: str, operation: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+def _read_history(
+    cmds: Any, object_name: str, operation: str
+) -> Tuple[List[Dict[str, Any]], Optional[str], List[Dict[str, str]]]:
     try:
         history = cmds.listHistory(object_name, pruneDagObjects=True)
     except Exception as exc:
-        return [], str(exc)
+        return [], str(exc), []
     if not isinstance(history, (list, tuple)):
-        return [], "Maya returned an invalid history list"
+        return [], "Maya returned an invalid history list", []
     evidence: List[Dict[str, Any]] = []
+    unreadable_nodes: List[Dict[str, str]] = []
     for node in history:
         try:
-            node_type = str(cmds.nodeType(node))
-        except Exception:
+            node_type_value = cmds.nodeType(node)
+        except Exception as exc:
+            unreadable_nodes.append({"node": str(node), "error": str(exc)})
             continue
+        if not node_type_value:
+            unreadable_nodes.append({"node": str(node), "error": "Maya returned no node type"})
+            continue
+        node_type = str(node_type_value)
         if node_type not in _HISTORY_TYPES.get(operation, ()):
             continue
         parameters: Dict[str, Any] = {}
@@ -74,7 +82,7 @@ def _read_history(cmds: Any, object_name: str, operation: str) -> Tuple[List[Dic
                 "unavailable": unavailable,
             }
         )
-    return evidence, None
+    return evidence, None, unreadable_nodes
 
 
 def _check_pivot(
@@ -130,9 +138,30 @@ def _check_array(
 ) -> Tuple[Optional[bool], Dict[str, Any], Optional[str]]:
     names = list(instance_names or expected.get("instance_names") or [])
     if names:
+        resolved_names: List[str] = []
+        unresolved_names: Dict[str, str] = {}
+        for name in names:
+            try:
+                matches = cmds.ls(name, long=True)
+            except Exception as exc:
+                unresolved_names[str(name)] = str(exc)
+                continue
+            if not isinstance(matches, (list, tuple)):
+                unresolved_names[str(name)] = "query returned an invalid value"
+                continue
+            if len(matches) != 1:
+                unresolved_names[str(name)] = "resolved to {} paths".format(len(matches))
+                continue
+            resolved_names.append(str(matches[0]))
+        if unresolved_names:
+            return (
+                None,
+                {"instance_names": names, "unresolved_names": unresolved_names},
+                "instance_names must resolve to exactly one Maya DAG path",
+            )
         seen = set()
         duplicate_names = set()
-        for name in names:
+        for name in resolved_names:
             if name in seen:
                 duplicate_names.add(name)
             seen.add(name)
@@ -140,25 +169,28 @@ def _check_array(
         if duplicates:
             return (
                 None,
-                {"instance_names": names, "duplicate_names": duplicates},
+                {
+                    "instance_names": names,
+                    "resolved_paths": resolved_names,
+                    "duplicate_paths": duplicates,
+                },
                 "instance_names must identify distinct objects",
             )
-        missing = [name for name in names if not cmds.objExists(name)]
-        verified_count = len(names) - len(missing)
+        verified_count = len(resolved_names)
         count = expected.get("count")
         if count is None:
-            passed = not missing
+            passed = True
             expected_count = None
         else:
             if isinstance(count, bool) or not isinstance(count, int) or count < 0:
                 return None, {}, "expected.count must be a nonnegative integer"
             expected_count = count
-            passed = not missing and verified_count == expected_count
+            passed = verified_count == expected_count
         return (
             passed,
             {
                 "instance_names": names,
-                "missing": missing,
+                "resolved_paths": resolved_names,
                 "verified_count": verified_count,
                 "expected_count": expected_count,
             },
@@ -240,13 +272,25 @@ def verify_modeling_operation(
         elif operation == "array":
             passed, evidence, error = _check_array(cmds, object_name, instance_names, expected)
         else:
-            history, error = _read_history(cmds, object_name, operation)
+            supported_keys = set(_PARAMETERS.get(operation, ()))
+            supported_keys.update(_PARAMETER_ALIASES.get(operation, {}))
+            unsupported = sorted(set(expected) - supported_keys)
+            if unsupported:
+                return skill_error(
+                    "Invalid expected parameters",
+                    "{} does not support expected keys: {}".format(operation, ", ".join(unsupported)),
+                    operation=operation,
+                    unsupported=unsupported,
+                )
+            history, error, unreadable_nodes = _read_history(cmds, object_name, operation)
             evidence = {"native_history": history}
+            if unreadable_nodes:
+                evidence["unreadable_nodes"] = unreadable_nodes
             if error:
                 passed = None
             elif not history:
                 passed = None
-                evidence["error"] = "Maya returned no matching native history node"
+                error = "Maya returned no matching native history node"
             else:
                 passed, evaluations, history_error = _evaluate_history(history, expected)
                 evidence["history_evaluations"] = evaluations
@@ -256,6 +300,11 @@ def verify_modeling_operation(
                 if history_error is not None:
                     error = history_error
                     evidence["error"] = history_error
+            if unreadable_nodes and passed is not True:
+                passed = None
+                error = "Maya native node type readback was incomplete: {}".format(
+                    ", ".join(item["node"] for item in unreadable_nodes)
+                )
         status = "unknown" if passed is None else ("pass" if passed else "fail")
         if error:
             evidence["error"] = error
