@@ -68,6 +68,11 @@ def _make_bare_server(builtin_dir=None):
     srv._standalone_main_thread = False
     srv._execution_bridge = None
     srv._inprocess_executor_registered = False
+    srv._host_capability_provider = None
+    srv._host_capability_cache = None
+    srv._host_capability_provider_cache_key = None
+    srv._host_capability_probe_runner = None
+    srv._host_capability_package_version = "test"
     srv._skill_client = MagicMock()
     srv._skill_client.clear_skill_load_transform.return_value = True
     return srv
