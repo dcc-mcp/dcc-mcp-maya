@@ -124,6 +124,55 @@ def test_export_model_state_marks_unavailable_non_manifold_evidence():
     assert "non_manifold" in state["unavailable"]
 
 
+def test_export_model_state_marks_unavailable_pivot_readback():
+    cmds = _export_cmds()
+    transform = cmds.xform.side_effect
+
+    def _xform(node, **kwargs):
+        if kwargs.get("pivots"):
+            raise RuntimeError("pivot query unavailable")
+        return transform(node, **kwargs)
+
+    cmds.xform.side_effect = _xform
+    result = load_and_call(
+        "maya-modeling-validation/scripts/export_model_state.py",
+        cmds,
+        object_names=["body"],
+    )
+
+    assert result["success"] is True, result
+    state = result["context"]["state"]
+    assert state["partial"] is True
+    assert "pivots" in state["partial_reasons"]
+    assert state["objects"][0]["pivot_readback"] == {
+        "available": False,
+        "error": "Maya pivot query unavailable",
+    }
+
+
+def test_export_model_state_marks_unavailable_bounds():
+    cmds = _export_cmds()
+    cmds.exactWorldBoundingBox.side_effect = RuntimeError("bounds unavailable")
+
+    result = load_and_call(
+        "maya-modeling-validation/scripts/export_model_state.py",
+        cmds,
+        object_names=["body"],
+    )
+
+    assert result["success"] is True, result
+    state = result["context"]["state"]
+    assert state["partial"] is True
+    assert "bounds" in state["partial_reasons"]
+    assert "bounds" not in state["meshes"][0]
+    assert state["meshes"][0]["bounds_readback"] == {
+        "available": False,
+        "error": "exactWorldBoundingBox unavailable",
+    }
+    schema = json.loads(files("dcc_mcp_core").joinpath("schemas/model-state-v1.schema.json").read_text())
+    Draft202012Validator(schema).validate(state)
+
+
 def test_export_model_state_reads_native_revolve_sections_and_segment_alias():
     cmds = _export_cmds()
     default_node_type = cmds.nodeType.side_effect
@@ -370,6 +419,24 @@ def test_verify_modeling_operation_reads_lathe_sections_and_segments_alias():
     assert "revolve1.segments" not in [call.args[0] for call in cmds.getAttr.call_args_list]
 
 
+def test_verify_modeling_operation_compares_native_tuple_with_json_axis():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    cmds.listHistory.return_value = ["revolve1"]
+    cmds.nodeType.return_value = "revolve"
+    cmds.getAttr.side_effect = lambda attribute: [(0.0, 1.0, 0.0)] if attribute == "revolve1.axis" else 0
+
+    result = load_and_call(
+        "maya-modeling-validation/scripts/verify_modeling_operation.py",
+        cmds,
+        object_name="body",
+        operation="lathe",
+        expected={"axis": [0.0, 1.0, 0.0]},
+    )
+
+    assert result["context"]["status"] == "pass", result
+
+
 def test_verify_modeling_operation_keeps_unreadable_parameters_unknown():
     cmds = MagicMock()
     cmds.objExists.return_value = True
@@ -419,6 +486,24 @@ def test_verify_modeling_operation_checks_array_count_with_instance_names():
     evidence = result["context"]["evidence"]
     assert evidence["verified_count"] == 2
     assert evidence["expected_count"] == 5
+
+
+def test_verify_modeling_operation_rejects_duplicate_array_instances():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+
+    result = load_and_call(
+        "maya-modeling-validation/scripts/verify_modeling_operation.py",
+        cmds,
+        object_name="body",
+        operation="array",
+        expected={"count": 2},
+        instance_names=["bodyA", "bodyA"],
+    )
+
+    assert result["context"]["status"] == "unknown", result
+    assert result["context"]["evidence"]["duplicate_names"] == ["bodyA"]
+    assert "distinct" in result["context"]["actionable_error"]
 
 
 def test_verify_modeling_operation_requires_one_history_node_to_match_every_parameter():

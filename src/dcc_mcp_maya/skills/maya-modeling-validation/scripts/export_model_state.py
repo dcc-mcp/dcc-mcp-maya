@@ -84,17 +84,22 @@ def _mesh_shapes(cmds: Any, transform: str) -> Tuple[Optional[List[str]], Option
     return [str(shape) for shape in shapes], None
 
 
-def _world_bounds(cmds: Any, transform: str) -> Optional[Dict[str, Any]]:
+def _world_bounds(cmds: Any, transform: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     values, available = _query(cmds, "exactWorldBoundingBox", transform)
-    if not available or not isinstance(values, (list, tuple)) or len(values) < 6:
-        return None
+    if not available:
+        return None, "exactWorldBoundingBox unavailable"
+    if not isinstance(values, (list, tuple)) or len(values) < 6:
+        return None, "Maya returned invalid world bounds"
     try:
-        return {
-            "min": [_number(value) for value in values[:3]],
-            "max": [_number(value) for value in values[3:6]],
-        }
+        return (
+            {
+                "min": [_number(value) for value in values[:3]],
+                "max": [_number(value) for value in values[3:6]],
+            },
+            None,
+        )
     except (TypeError, ValueError):
-        return None
+        return None, "Maya returned nonnumeric world bounds"
 
 
 def _materials(cmds: Any, shape: str) -> Tuple[List[str], bool]:
@@ -204,13 +209,21 @@ def _transform_state(cmds: Any, transform: str, unavailable: Set[str], partial_r
     except (TypeError, ValueError):
         unavailable.add("euler")
     pivots, pivot_available = _query(cmds, "xform", transform, query=True, worldSpace=True, pivots=True)
+    pivot_error = None
     if pivot_available:
         try:
             values = _vector(pivots, length=6)
             state["transform"]["rotate_pivot"] = values[:3]
             state["transform"]["scale_pivot"] = values[3:]
         except (TypeError, ValueError):
-            pass
+            pivot_error = "Maya returned invalid pivot values"
+    else:
+        pivot_error = "Maya pivot query unavailable"
+    if pivot_error:
+        state["pivot_readback"] = {"available": False, "error": pivot_error}
+        partial_reasons.add("pivots")
+    else:
+        state["pivot_readback"] = {"available": True}
     history, history_readback = _history(cmds, transform)
     state["native_history"] = history
     state["native_history_readback"] = history_readback
@@ -219,7 +232,13 @@ def _transform_state(cmds: Any, transform: str, unavailable: Set[str], partial_r
     return state
 
 
-def _mesh_state(cmds: Any, transform: str, shape: str, unavailable: Set[str]) -> Dict[str, Any]:
+def _mesh_state(
+    cmds: Any,
+    transform: str,
+    shape: str,
+    unavailable: Set[str],
+    partial_reasons: Set[str],
+) -> Dict[str, Any]:
     state: Dict[str, Any] = {
         "name": _short_name(transform),
         "shape": _short_name(shape),
@@ -271,9 +290,13 @@ def _mesh_state(cmds: Any, transform: str, shape: str, unavailable: Set[str]) ->
         unavailable.add("non_manifold")
         state["non_manifold_readback"] = {"available": False, "source": manifold_source}
 
-    bounds = _world_bounds(cmds, transform)
-    if bounds is not None:
+    bounds, bounds_error = _world_bounds(cmds, transform)
+    if bounds_error is None:
         state["bounds"] = bounds
+        state["bounds_readback"] = {"available": True}
+    else:
+        state["bounds_readback"] = {"available": False, "error": bounds_error}
+        partial_reasons.add("bounds")
     return state
 
 
@@ -347,7 +370,7 @@ def _build_state(
         else:
             object_state["mesh_readback"] = {"available": True, "shapes": shapes}
             for shape in shapes:
-                meshes.append(_mesh_state(cmds, transform, shape, unavailable))
+                meshes.append(_mesh_state(cmds, transform, shape, unavailable, partial_reasons))
     state = {
         "schema_name": SCHEMA_NAME,
         "schema_version": SCHEMA_VERSION,

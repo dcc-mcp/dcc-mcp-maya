@@ -50,13 +50,16 @@ parameters and operation readback.
    native parameter and postcondition evidence.
 5. Use `align_reference` with `apply=false` to inspect a bounded proposal, then
    repeat it with `apply=true` when the proposal is accepted.
-6. Call `capture_model_review` with a named camera and fixed frame for
+6. After `apply=true`, re-export the modeled transforms and replace
+   `context.state` before acceptance validation.
+7. Call `capture_model_review` with a named camera and fixed frame for
    repeatable visual evidence.
-7. Pass `context.state` to Core `validate_scene_vs_spec`.
+8. Pass the current `context.state` to Core `validate_scene_vs_spec`.
 
-Incomplete Maya queries are marked in `state.unavailable` and set
-`state.partial=true`. Review and operation reports retain the failing query,
-expected value, observed value, and actionable error details.
+Incomplete Maya queries are marked in `state.unavailable` or
+`state.partial_reasons` and set `state.partial=true`. Structured readback fields
+keep the failing query available for review. Review and operation reports retain
+the failing query, expected value, observed value, and actionable error details.
 
 ## Scripts
 

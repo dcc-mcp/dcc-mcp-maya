@@ -28,6 +28,10 @@ _PARAMETER_ALIASES = {"lathe": {"segments": "sections"}}
 def _compare(actual: Any, expected: Any) -> bool:
     if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
         return math.isclose(float(actual), float(expected), rel_tol=1e-5, abs_tol=1e-5)
+    if isinstance(actual, (list, tuple)) and isinstance(expected, (list, tuple)):
+        return len(actual) == len(expected) and all(
+            _compare(actual_value, expected_value) for actual_value, expected_value in zip(actual, expected)
+        )
     return actual == expected
 
 
@@ -126,6 +130,19 @@ def _check_array(
 ) -> Tuple[Optional[bool], Dict[str, Any], Optional[str]]:
     names = list(instance_names or expected.get("instance_names") or [])
     if names:
+        seen = set()
+        duplicate_names = set()
+        for name in names:
+            if name in seen:
+                duplicate_names.add(name)
+            seen.add(name)
+        duplicates = sorted(duplicate_names)
+        if duplicates:
+            return (
+                None,
+                {"instance_names": names, "duplicate_names": duplicates},
+                "instance_names must identify distinct objects",
+            )
         missing = [name for name in names if not cmds.objExists(name)]
         verified_count = len(names) - len(missing)
         count = expected.get("count")
