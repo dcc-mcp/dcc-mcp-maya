@@ -17,11 +17,12 @@ _HISTORY_TYPES = {
 }
 _PARAMETERS = {
     "loft": ("degree", "uniform", "close", "sectionSpans"),
-    "lathe": ("segments", "startSweep", "endSweep", "axis"),
+    "lathe": ("sections", "startSweep", "endSweep", "axis"),
     "extrude": ("localTranslateX", "localTranslateY", "localTranslateZ", "thickness", "keepFacesTogether"),
     "bevel": ("offset", "segments", "autoFit", "mergeVertices"),
     "mirror": ("axis", "axisDirection", "cutMesh", "mergeMode", "mergeThreshold", "axisPos"),
 }
+_PARAMETER_ALIASES = {"lathe": {"segments": "sections"}}
 
 
 def _compare(actual: Any, expected: Any) -> bool:
@@ -46,15 +47,29 @@ def _read_history(cmds: Any, object_name: str, operation: str) -> Tuple[List[Dic
         if node_type not in _HISTORY_TYPES.get(operation, ()):
             continue
         parameters: Dict[str, Any] = {}
+        unavailable: Dict[str, str] = {}
         for parameter in _PARAMETERS.get(operation, ()):
             try:
                 value = cmds.getAttr("{}.{}".format(node, parameter))
-            except Exception:
+            except Exception as exc:
+                unavailable[parameter] = str(exc)
                 continue
             if isinstance(value, (list, tuple)) and len(value) == 1 and isinstance(value[0], (list, tuple)):
                 value = value[0]
             parameters[parameter] = value
-        evidence.append({"node": str(node), "type": node_type, "parameters": parameters})
+        for alias, native in _PARAMETER_ALIASES.get(operation, {}).items():
+            if native in parameters:
+                parameters[alias] = parameters[native]
+            elif native in unavailable:
+                unavailable[alias] = unavailable[native]
+        evidence.append(
+            {
+                "node": str(node),
+                "type": node_type,
+                "parameters": parameters,
+                "unavailable": unavailable,
+            }
+        )
     return evidence, None
 
 
@@ -112,9 +127,24 @@ def _check_array(
     names = list(instance_names or expected.get("instance_names") or [])
     if names:
         missing = [name for name in names if not cmds.objExists(name)]
+        verified_count = len(names) - len(missing)
+        count = expected.get("count")
+        if count is None:
+            passed = not missing
+            expected_count = None
+        else:
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                return None, {}, "expected.count must be a nonnegative integer"
+            expected_count = count
+            passed = not missing and verified_count == expected_count
         return (
-            not missing,
-            {"instance_names": names, "missing": missing, "verified_count": len(names) - len(missing)},
+            passed,
+            {
+                "instance_names": names,
+                "missing": missing,
+                "verified_count": verified_count,
+                "expected_count": expected_count,
+            },
             None,
         )
     count = expected.get("count")
@@ -125,6 +155,48 @@ def _check_array(
         {"expected_count": int(count), "source_object": object_name},
         "array count needs explicit instance_names readback",
     )
+
+
+def _evaluate_history(
+    history: List[Dict[str, Any]], expected: Dict[str, Any]
+) -> Tuple[Optional[bool], List[Dict[str, Any]], Optional[str]]:
+    evaluations: List[Dict[str, Any]] = []
+    for item in history:
+        parameters = item.get("parameters", {})
+        unavailable = item.get("unavailable", {})
+        missing = []
+        read_errors = {}
+        mismatches = []
+        for key, expected_value in expected.items():
+            if key in parameters:
+                if not _compare(parameters[key], expected_value):
+                    mismatches.append({"parameter": key, "expected": expected_value, "observed": parameters[key]})
+            elif key in unavailable:
+                read_errors[key] = unavailable[key]
+            else:
+                missing.append(key)
+        evaluations.append(
+            {
+                "node": item.get("node"),
+                "type": item.get("type"),
+                "matched": bool(expected) and not missing and not read_errors and not mismatches,
+                "missing": missing,
+                "unavailable": read_errors,
+                "mismatches": mismatches,
+            }
+        )
+
+    if not expected:
+        unavailable = {name: reason for item in history for name, reason in item.get("unavailable", {}).items()}
+        if unavailable:
+            return None, evaluations, "Maya native parameter readback was incomplete"
+        return True, evaluations, None
+    if any(item["matched"] for item in evaluations):
+        return True, evaluations, None
+    complete = [item for item in evaluations if not item["missing"] and not item["unavailable"]]
+    if complete:
+        return False, evaluations, None
+    return None, evaluations, "Maya native parameter readback was incomplete"
 
 
 def verify_modeling_operation(
@@ -159,14 +231,14 @@ def verify_modeling_operation(
                 passed = None
                 evidence["error"] = "Maya returned no matching native history node"
             else:
-                passed = True
-                for key, expected_value in expected.items():
-                    observed = [item["parameters"].get(key) for item in history if key in item["parameters"]]
-                    if not observed or not any(_compare(value, expected_value) for value in observed):
-                        passed = False
-                        evidence.setdefault("mismatches", []).append(
-                            {"parameter": key, "expected": expected_value, "observed": observed}
-                        )
+                passed, evaluations, history_error = _evaluate_history(history, expected)
+                evidence["history_evaluations"] = evaluations
+                evidence["mismatches"] = [
+                    mismatch for evaluation in evaluations for mismatch in evaluation["mismatches"]
+                ]
+                if history_error is not None:
+                    error = history_error
+                    evidence["error"] = history_error
         status = "unknown" if passed is None else ("pass" if passed else "fail")
         if error:
             evidence["error"] = error

@@ -77,6 +77,7 @@ def align_reference(
         proposal = {
             "scale_ratio": scale_ratio,
             "translation": translation,
+            "pivot": [0.0, 0.0, 0.0],
             "source_bounds_before": source_before,
             "reference_bounds": reference,
             "applied": False,
@@ -88,7 +89,15 @@ def align_reference(
 
         transaction = MayaUndoChunk(cmds, "dcc_mcp_align_reference")
         transaction.begin()
-        cmds.scale(scale_ratio, scale_ratio, scale_ratio, object_name, relative=True, worldSpace=True)
+        cmds.scale(
+            scale_ratio,
+            scale_ratio,
+            scale_ratio,
+            object_name,
+            relative=True,
+            worldSpace=True,
+            pivot=(0.0, 0.0, 0.0),
+        )
         cmds.move(translation[0], translation[1], translation[2], object_name, relative=True, worldSpace=True)
         source_after = _bounds(cmds, object_name)
         if source_after is None:
