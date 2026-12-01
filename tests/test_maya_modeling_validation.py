@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import sys
+from importlib.resources import files
 from pathlib import Path
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import yaml
-from conftest import load_and_call
+from conftest import load_and_call, load_skill_script
+from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_ROOT = ROOT / "src/dcc_mcp_maya/skills/maya-modeling-validation"
@@ -98,6 +103,9 @@ def test_export_model_state_has_versioned_core_shape_and_native_evidence():
     assert state["meshes"][0]["material"] == "bodyMaterial"
     assert state["meshes"][0]["is_non_manifold"] is False
     assert state["objects"][0]["native_history"][0]["type"] == "polyBevel3"
+    schema = json.loads(files("dcc_mcp_core").joinpath("schemas/model-state-v1.schema.json").read_text())
+    Draft202012Validator(schema).validate(state)
+    assert "space" not in state["meshes"][0]["bounds"]
 
 
 def test_export_model_state_marks_unavailable_non_manifold_evidence():
@@ -143,9 +151,116 @@ def test_export_model_state_reads_native_revolve_sections_and_segment_alias():
     assert "revolve1.segments" not in [call.args[0] for call in cmds.getAttr.call_args_list]
 
 
+def test_export_model_state_records_every_mesh_shape_on_a_transform():
+    cmds = _export_cmds()
+    original_list_relatives = cmds.listRelatives.side_effect
+
+    def _list_relatives(node, **kwargs):
+        if node == "|asset|body" and kwargs.get("shapes"):
+            return ["|asset|bodyShape", "|asset|bodyShape2"]
+        return original_list_relatives(node, **kwargs)
+
+    cmds.listRelatives.side_effect = _list_relatives
+    result = load_and_call(
+        "maya-modeling-validation/scripts/export_model_state.py",
+        cmds,
+        object_names=["body"],
+    )
+
+    assert result["success"] is True, result
+    state = result["context"]["state"]
+    assert {item["shape"] for item in state["meshes"]} == {"bodyShape", "bodyShape2"}
+    assert state["objects"][0]["mesh_readback"]["shapes"] == [
+        "|asset|bodyShape",
+        "|asset|bodyShape2",
+    ]
+
+
+def test_export_model_state_marks_native_history_readback_unavailable():
+    cmds = _export_cmds()
+    cmds.listHistory.side_effect = RuntimeError("history unavailable")
+
+    result = load_and_call(
+        "maya-modeling-validation/scripts/export_model_state.py",
+        cmds,
+        object_names=["body"],
+    )
+
+    assert result["success"] is True, result
+    state = result["context"]["state"]
+    assert state["partial"] is True
+    assert "native_history" in state["partial_reasons"]
+    readback = state["objects"][0]["native_history_readback"]
+    assert readback["available"] is False
+    assert readback["complete"] is False
+
+
+def test_export_model_state_records_discovery_failures_and_truncation():
+    module = load_skill_script("maya-modeling-validation", "export_model_state")
+    partial_cmds = MagicMock()
+    partial_cmds.ls.return_value = ["shapeA", "shapeB"]
+
+    def _partial_parent(shape, **kwargs):
+        if shape == "shapeA":
+            return ["|A"]
+        raise RuntimeError("parent unavailable")
+
+    partial_cmds.listRelatives.side_effect = _partial_parent
+    transforms, issues, truncated = module._resolve_targets(partial_cmds, None, 64)
+    partial_state = module._build_state(MagicMock(), transforms, issues, truncated)
+    assert transforms == ["|A"]
+    assert any("shapeB" in issue for issue in issues)
+    assert partial_state["partial"] is True
+    assert partial_state["discovery"]["available"] is False
+
+    truncated_cmds = MagicMock()
+    truncated_cmds.ls.return_value = ["aShape", "bShape", "cShape"]
+    truncated_cmds.listRelatives.side_effect = lambda shape, **kwargs: ["|" + shape]
+    transforms, issues, truncated = module._resolve_targets(truncated_cmds, None, 2)
+    truncated_state = module._build_state(MagicMock(), transforms, issues, truncated)
+    assert transforms == ["|aShape", "|bShape"]
+    assert issues == []
+    assert truncated is True
+    assert truncated_state["partial"] is True
+    assert truncated_state["discovery"]["truncated"] is True
+
+
+def test_capture_model_review_uses_a_distinct_sanitized_output_name_per_call():
+    module = load_skill_script("maya-modeling-validation", "capture_model_review")
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    maya = MagicMock()
+    maya.cmds = cmds
+    calls = []
+
+    def _render_frame(**kwargs):
+        calls.append(kwargs)
+        return {
+            "success": True,
+            "context": {
+                "camera": "reviewCamera",
+                "frame": 1,
+                "width": kwargs["width"],
+                "height": kwargs["height"],
+            },
+        }
+
+    with patch.dict(sys.modules, {"maya": maya, "maya.cmds": cmds}), patch.object(
+        module, "_load_render_frame", return_value=_render_frame
+    ), patch.object(module.uuid, "uuid4") as uuid4:
+        uuid4.side_effect = [SimpleNamespace(hex="first"), SimpleNamespace(hex="second")]
+        first = module.capture_model_review(return_base64=False)
+        second = module.capture_model_review(return_base64=False)
+
+    assert calls[0]["output_name"] == "model_review_first"
+    assert calls[1]["output_name"] == "model_review_second"
+    assert first["context"]["evidence"]["output_name"] != second["context"]["evidence"]["output_name"]
+
+
 def test_align_reference_is_read_only_until_apply_is_requested():
     cmds = MagicMock()
     cmds.objExists.return_value = True
+    cmds.ls.side_effect = lambda name, **kwargs: ["|" + str(name)]
     cmds.exactWorldBoundingBox.side_effect = [
         [-1.0, -1.0, -1.0, 1.0, 1.0, 1.0],
         [0.0, 0.0, 0.0, 4.0, 4.0, 4.0],
@@ -169,10 +284,11 @@ def test_align_reference_is_read_only_until_apply_is_requested():
 def test_align_reference_uses_world_origin_as_the_scaling_pivot():
     cmds = MagicMock()
     cmds.objExists.return_value = True
+    cmds.ls.side_effect = lambda name, **kwargs: ["|" + str(name)]
     cmds.undoInfo.return_value = True
     source_before = [9.0, -1.0, -1.0, 11.0, 1.0, 1.0]
     reference = [18.0, -2.0, -2.0, 22.0, 2.0, 2.0]
-    cmds.exactWorldBoundingBox.side_effect = [source_before, reference, reference]
+    cmds.exactWorldBoundingBox.side_effect = [source_before, reference, reference, reference]
 
     result = load_and_call(
         "maya-modeling-validation/scripts/align_reference.py",
@@ -193,6 +309,26 @@ def test_align_reference_uses_world_origin_as_the_scaling_pivot():
         worldSpace=True,
         pivot=(0.0, 0.0, 0.0),
     )
+
+
+def test_align_reference_rejects_dependent_dag_objects_before_mutation():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    paths = {"model": "|model", "reference": "|model|reference"}
+    cmds.ls.side_effect = lambda name, **kwargs: [paths[name]]
+
+    result = load_and_call(
+        "maya-modeling-validation/scripts/align_reference.py",
+        cmds,
+        object_name="model",
+        reference_object="reference",
+        apply=True,
+    )
+
+    assert result["success"] is False, result
+    assert "independent" in result["message"]
+    cmds.scale.assert_not_called()
+    cmds.move.assert_not_called()
 
 
 def test_verify_modeling_operation_reads_native_parameters():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import uuid
 from typing import List, Optional
 
 from dcc_mcp_core.skill import skill_entry, skill_error, skill_exception, skill_success
@@ -41,12 +42,13 @@ def capture_model_review(
         if missing:
             return skill_error("Review scope contains missing objects", "Maya object does not exist", missing=missing)
         render_frame = _load_render_frame()
+        output_name = "model_review_{}".format(uuid.uuid4().hex)
         result = render_frame(
             camera=camera,
             frame=frame,
             width=width,
             height=height,
-            output_name="model_review",
+            output_name=output_name,
             return_base64=bool(return_base64),
         )
         if not result.get("success"):
@@ -66,6 +68,7 @@ def capture_model_review(
                 "height": render_context.get("height", height),
                 "object_names": object_names or [],
                 "fixed_view": True,
+                "output_name": output_name,
                 "output_path": render_context.get("output_path"),
                 "output_size": render_context.get("output_size"),
                 "image_base64": render_context.get("image_base64"),
