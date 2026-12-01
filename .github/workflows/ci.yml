@@ -282,7 +282,7 @@ jobs:
           # ``latest`` alias can briefly exist without its platform manifest
           # while the core release assets are being uploaded.
           curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.sh \
-            | bash -s -- --version 0.20.26
+            | bash -s -- --version 0.23.2
           echo "$DCC_MCP_INSTALL_DIR" >> "$GITHUB_PATH"
 
       - name: Export tools/list snapshot
@@ -377,7 +377,7 @@ jobs:
           # ``latest`` alias can briefly exist without its platform manifest
           # while the core release assets are being uploaded.
           curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.sh \
-            | bash -s -- --version 0.20.26
+            | bash -s -- --version 0.23.2
           echo "$DCC_MCP_INSTALL_DIR" >> "$GITHUB_PATH"
 
       - name: Start Maya adapter service
