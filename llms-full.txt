@@ -9,7 +9,7 @@
 **dcc-mcp-maya** — Maya plugin for the DCC Model Context Protocol (MCP) ecosystem.  
 Embeds a standards-compliant MCP Streamable HTTP server (2025-03-26 spec) directly inside Maya.
 
-- **Version:** 0.9.44 <!-- x-release-please-version -->
+- **Version:** 0.9.45 <!-- x-release-please-version -->
 - **License:** MIT
 - **Repository:** https://github.com/dcc-mcp/dcc-mcp-maya
 - **Python:** >=3.7
@@ -52,7 +52,7 @@ The server starts automatically when the plugin loads. In interactive mode a "DC
 MayaMcpServer(
     port: Optional[int] = None,
     server_name: str = "maya-mcp",
-    server_version: str = "0.9.44",  # x-release-please-version
+    server_version: str = "0.9.45",  # x-release-please-version
     gateway_port: Optional[int] = None,
     registry_dir: Optional[str] = None,
     dcc_version: Optional[str] = None,
@@ -70,7 +70,7 @@ MayaMcpServer(
 |-----------|------|---------|-------------|
 | `port` | `Optional[int]` | `None` | Optional fixed TCP port; unset/`0` lets the OS assign one. |
 | `server_name` | `str` | `"maya-mcp"` | Name in MCP `initialize` response. |
-| `server_version` | `str` | `"0.9.44"` | Version reported in `initialize`. | <!-- x-release-please-version -->
+| `server_version` | `str` | `"0.9.45"` | Version reported in `initialize`. | <!-- x-release-please-version -->
 | `gateway_port` | `int \| None` | `None` | Multi-instance gateway port. `None` reads `DCC_MCP_GATEWAY_PORT`; `0` disables. |
 | `registry_dir` | `str \| None` | `None` | Shared `FileRegistry` directory for service discovery. |
 | `dcc_version` | `str \| None` | `None` | Maya version string advertised to the registry. |
@@ -455,7 +455,7 @@ tools:
 | `DCC_MCP_MAYA_HOT_RELOAD` | `0` | per-process | `1`=watch bundled skills for edit-on-disk reload. |
 | `DCC_MCP_MAYA_DISABLE_EXECUTE_PYTHON` | `0` | per-process | `1`/`true`/`yes`/`on` — refuse `execute_python` (skills-first enforcement). |
 | `DCC_MCP_MAYA_DISABLE_EXECUTE_MEL` | `0` | per-process | Same truthy tokens — refuse `execute_mel` only. |
-| `DCC_MCP_MAYA_DISABLE_ARBITRARY_SCRIPT` | `0` | per-process | Same truthy tokens — refuse both `execute_python` and `execute_mel`. |
+| `DCC_MCP_MAYA_DISABLE_ARBITRARY_SCRIPT` | `0` | per-process | Same truthy tokens — refuse **all code-bearing tools**: `execute_python`, `execute_mel`, `write_module`, `introspect_eval`, `create_expression`, `edit_expression`, `get_script_node` (`action="create"`), `maya-dev` `run_script` / `run_entrypoint` / `run_check` / `reload_modules` / `start_debugpy`, and `load_plugin`. `attach_project`, `unload_plugin`, `list_plugins` and typed/read-only tools stay available. Adapter-local policy, **not a sandbox** and not a Core/cross-DCC switch; see `README.md` "Restricted mode". |
 | `DCC_MCP_MAYA_ENABLE_GATEWAY_FAILOVER` | `1` | per-process | Auto-promote on gateway loss. |
 | `DCC_MCP_MAYA_DCC_PID` | `os.getpid()` | per-process | PID advertised to gateway for diagnostics routing. |
 | `DCC_MCP_MAYA_READINESS_TIMEOUT_SECS` | — | per-process | Advisory timeout (positive integer seconds) for the three-state readiness probe (issue #184). Consumed by orchestrators; never auto-fails the probe on its own. |
