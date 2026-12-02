@@ -701,15 +701,15 @@ def test_preflight_rejects_unsupported_maya_and_core_before_writes(tmp_path, mon
         ("0..19.45", 10),
         ("", 10),
         # Below the declared floor.
-        ("0.19.45", 10),
+        ("0.20.1", 10),
         ("1.0.0rc1", 10),
         ("1.0.0.dev1", 10),
         ("1.0.0", 10),
         ("{floor}", 0),
         ("{floor}.0", 0),
         ("{floor}+local", 0),
-        # Above the declared floor: the first patch release on the next Core line.
-        ("0.20.1", 0),
+        # A stable post-release is above the floor and within the same Core series.
+        ("{floor}.post1", 0),
     ),
 )
 def test_operator_dry_run_strictly_validates_complete_core_version_before_writes(
