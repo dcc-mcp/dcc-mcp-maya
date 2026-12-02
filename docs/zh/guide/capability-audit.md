@@ -18,7 +18,7 @@
 | 参数与依赖图 | `maya-attributes` CRUD；`maya-node-graph` 图查询与编辑；`maya-cmds://` / `maya-api://` 资源发现 | 需按属性类型覆盖类型、锁定和连接约束。 introspection 或任意执行不等于类型化命令覆盖。 |
 | 多边形 / NURBS 编辑 | 基础体、放样、旋转成面、数组、轴心、镜像、合并/拆分、清理、细分与 `maya-modeling-validation`（#613） | #492 仍开放；类型化 extrude/bevel/inset/boolean/edge-loop 尚未纳入审计声明，仍需重跑实时建模基准测试。 |
 | UV | UV 集创建/删除/复制、投影、展开、归一化、自动 UV 以及 UV/壳查询 | #514 修复了命名集计数和不改变活动集的壳读取；仍需 UDIM 和多形状测试。 |
-| 材质与纹理 | 材质创建/赋值/读回、属性、着色组查询、预设、`maya-material-library`（`assign_texture` / `reload_textures` / `repath_textures`）与 Arnold `aiAmbientOcclusion` 烘焙 | #495 适配器侧能力已落地；P2 `arnoldRenderToTexture` 与真实 MtoA 渲染验收仍为外部边界。 |
+| 材质与纹理 | 材质创建/赋值/读回、属性、着色组查询、预设、`maya-material-library`（`assign_arnold_texture` / `reload_textures` / `repath_textures`）与 Arnold `aiAmbientOcclusion` 烘焙 | #495 适配器侧能力已落地；P2 `arnoldRenderToTexture` 与真实 MtoA 渲染验收仍为外部边界。 |
 | 动画与绑定 | 批量关键帧、曲线读回、异步烘焙声明、`create_joint_chain`、蒙皮权重读写与 `export_rig_state` | #493 适配器侧能力已落地（含原生 infinity 读回 #602）；仍需在真实 Maya 中验收多对象曲线与姿态恢复。 |
 | 渲染与捕获 | 单帧/序列/场景渲染、采样设置、`set_aov`、`set_exposure`、三点光曝光、色彩管理与 `UNIFORM_CAPTURE` 均匀帧检测 | #494 适配器侧能力已落地；共享 Core `image_stats`、Arnold 许可与 GUI/VP2 可用性仍为独立外部闸门。 |
 | 互操作 | 通用导入、FBX 导入/导出、OBJ 导出、Alembic 导出、USD 同步和原生资产导入 | 本批次补齐 USD 插件与原生 translator 准备；SpeedTree 的单位、轴向和材质保真仍有限。 |

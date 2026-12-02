@@ -291,6 +291,16 @@ def test_manifest_slugs_are_stable_and_namespaced(mcp):
         assert "/" not in slug
 
 
+def test_texture_actions_keep_their_public_backend_names(mcp):
+    manifest = _load_capability_manifest(mcp)
+    backends = {record["backend_tool"] for record in manifest["capabilities"]}
+    assert {
+        "maya_materials__assign_texture",
+        "maya_material_library__assign_texture",
+        "maya_material_library__assign_arnold_texture",
+    } <= backends
+
+
 def test_manifest_actions_discoverable_via_search_tools(mcp):
     """An agent with a manifest record MUST be able to ``search_tools`` for it.
 

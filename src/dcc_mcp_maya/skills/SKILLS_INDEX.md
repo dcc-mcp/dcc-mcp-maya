@@ -52,7 +52,7 @@ Full rationale: repo root `AGENTS.md` § *Bulk import, export, and naming*; exam
 | Author, cache and bake a Bifrost simulation | `maya-bifrost` (`create_bifrost_graph` → `add_bifrost_node` → `connect_bifrost_ports` → `cache_bifrost_simulation` → `convert_bifrost_to_polygons`) |
 | Author a typed Bifrost graph | `maya-bifrost` (`list_bifrost_graphs` → `create_bifrost_graph` → `add_bifrost_node` → `create_bifrost_port` → `set_bifrost_property` → `connect_bifrost_ports`) |
 | Build a rig, detect optional rig frameworks, copy skin weights, animate, and send to render farm | `maya-rigging` (`detect_rig_frameworks`, `create_joint_chain`, `create_rig_control`, `create_constraint`, `copy_skin_weights`) → `maya-animation` → `maya-render-farm` |
-| Look-dev a hero asset, bind textures, save material preset | `maya-materials` → `maya-material-library` (`assign_texture`, `reload_textures`, `repath_textures`, `save_material`) |
+| Look-dev a hero asset, bind textures, save material preset | `maya-materials` → `maya-material-library` (`assign_arnold_texture`, `reload_textures`, `repath_textures`, `save_material`) |
 | Split a scene into render layers with per-layer overrides, then lay out comp outputs | `maya-render-setup` (`create_render_layer` → `create_render_collection` → `create_render_override` → `set_current_render_layer` → `plan_comp_outputs`) |
 | Add or toggle Arnold AOVs for a multipass render | `maya-render-setup` (`list_aovs` → `add_aov` → `set_aov_enabled` → `plan_comp_outputs`) |
 | Composite a beauty pass with AOVs inside Maya | `maya-render-setup` (`plan_comp_outputs`) → `maya-compositing` (`create_image_reader` → `create_layer_stack` → `add_comp_layer` → `list_comp_layers`) |

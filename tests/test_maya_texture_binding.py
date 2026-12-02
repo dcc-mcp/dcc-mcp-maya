@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 from conftest import load_and_call
 
@@ -60,13 +61,14 @@ class _TextureGraphCmds:
         self.dirty.append(node)
 
 
-def test_assign_texture_binds_base_color_with_srgb_and_native_readback(tmp_path):
+@pytest.mark.parametrize("action", ["assign_arnold_texture", "assign_texture"])
+def test_assign_texture_binds_base_color_with_srgb_and_native_readback(tmp_path, action):
     texture = tmp_path / "hero_basecolor.png"
     texture.write_bytes(b"png")
     cmds = _TextureGraphCmds()
 
     result = load_and_call(
-        "maya-material-library/scripts/assign_texture.py",
+        "maya-material-library/scripts/{}.py".format(action),
         cmds,
         "main",
         material_name="heroMat",
@@ -94,7 +96,7 @@ def test_assign_texture_binds_roughness_as_raw_scalar_data(tmp_path):
     cmds = _TextureGraphCmds()
 
     result = load_and_call(
-        "maya-material-library/scripts/assign_texture.py",
+        "maya-material-library/scripts/assign_arnold_texture.py",
         cmds,
         "main",
         material_name="heroMat",
@@ -116,7 +118,7 @@ def test_assign_texture_routes_raw_normal_map_through_arnold_normal_node(tmp_pat
     cmds = _TextureGraphCmds()
 
     result = load_and_call(
-        "maya-material-library/scripts/assign_texture.py",
+        "maya-material-library/scripts/assign_arnold_texture.py",
         cmds,
         "main",
         material_name="heroMat",
@@ -150,7 +152,7 @@ def test_assign_texture_binds_udim_pattern_without_resolving_the_tokenized_filen
     monkeypatch.setattr(Path, "resolve", reject_tokenized_resolve)
 
     result = load_and_call(
-        "maya-material-library/scripts/assign_texture.py",
+        "maya-material-library/scripts/assign_arnold_texture.py",
         cmds,
         "main",
         material_name="heroMat",
@@ -175,7 +177,7 @@ def test_assign_texture_fails_before_mutation_when_slot_is_already_connected(tmp
     cmds.connections["heroMat.baseColor"] = "existingFile.outColor"
 
     result = load_and_call(
-        "maya-material-library/scripts/assign_texture.py",
+        "maya-material-library/scripts/assign_arnold_texture.py",
         cmds,
         "main",
         material_name="heroMat",
@@ -339,13 +341,19 @@ def test_texture_management_tools_are_typed_and_discoverable():
     manifest = yaml.safe_load((SKILL_ROOT / "tools.yaml").read_text(encoding="utf-8"))
     tools = {tool["name"]: tool for tool in manifest["tools"]}
 
-    assert tools["assign_texture"]["source_file"] == "scripts/assign_texture.py"
-    assert tools["assign_texture"]["input_schema"]["properties"]["slot"]["enum"] == [
+    canonical = tools["assign_arnold_texture"]
+    legacy_alias = tools["assign_texture"]
+    assert canonical["source_file"] == "scripts/assign_arnold_texture.py"
+    assert legacy_alias["source_file"] == "scripts/assign_texture.py"
+    assert legacy_alias["deprecated_alias_for"] == "maya-material-library.assign_arnold_texture"
+    for key in ("input_schema", "output_schema", "annotations", "execution", "affinity", "group"):
+        assert legacy_alias[key] == canonical[key]
+    assert canonical["input_schema"]["properties"]["slot"]["enum"] == [
         "base_color",
         "roughness",
         "normal",
     ]
-    assert tools["assign_texture"]["output_schema"]["required"] == [
+    assert canonical["output_schema"]["required"] == [
         "material",
         "material_type",
         "slot",
@@ -368,6 +376,7 @@ def test_texture_management_tools_are_typed_and_discoverable():
         for name in tools
         if name
         in {
+            "assign_arnold_texture",
             "assign_texture",
             "reload_textures",
             "repath_textures",
@@ -376,6 +385,7 @@ def test_texture_management_tools_are_typed_and_discoverable():
 
     groups = yaml.safe_load((SKILL_ROOT / "groups.yaml").read_text(encoding="utf-8"))
     assert groups["groups"][0]["tools"] == [
+        "assign_arnold_texture",
         "assign_texture",
         "delete_material_preset",
         "list_material_presets",

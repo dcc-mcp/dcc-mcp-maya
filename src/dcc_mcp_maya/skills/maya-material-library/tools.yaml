@@ -1,16 +1,16 @@
 tools:
-- name: assign_texture
+- name: assign_arnold_texture
   description: Create and verify a bounded file/place2d texture network for one Arnold material slot.
-  source_file: scripts/assign_texture.py
+  source_file: scripts/assign_arnold_texture.py
   execution: sync
   affinity: main
-  annotations:
+  annotations: &arnold_texture_annotations
     read_only_hint: false
     destructive_hint: true
     idempotent_hint: false
     open_world_hint: false
   group: shading-lighting
-  input_schema:
+  input_schema: &arnold_texture_input
     type: object
     additionalProperties: false
     required:
@@ -45,7 +45,7 @@ tools:
         - 'off'
         - udim
         default: 'off'
-  output_schema:
+  output_schema: &arnold_texture_output
     type: object
     additionalProperties: false
     required:
@@ -99,6 +99,16 @@ tools:
       verified:
         type: boolean
         const: true
+- name: assign_texture
+  description: Deprecated Arnold texture binding alias. Use assign_arnold_texture.
+  deprecated_alias_for: maya-material-library.assign_arnold_texture
+  source_file: scripts/assign_texture.py
+  execution: sync
+  affinity: main
+  annotations: *arnold_texture_annotations
+  group: shading-lighting
+  input_schema: *arnold_texture_input
+  output_schema: *arnold_texture_output
 - name: delete_material_preset
   description: Delete a material preset in the current Maya scene.
   execution: sync
