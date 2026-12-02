@@ -3,14 +3,19 @@ groups:
   description: Geometry creation, editing, and UV tools
   default_active: false
   tools:
+  - add_edge_loop
   - apply_subdivision
   - array_instances
+  - bevel_edges
+  - boolean_op
   - cleanup_mesh
   - combine_meshes
   - create_proxy_mesh
   - extract_faces
+  - extrude_faces
   - get_mesh_edge_info
   - get_poly_count
+  - inset
   - lathe_profile
   - loft_sections
   - merge_vertices
