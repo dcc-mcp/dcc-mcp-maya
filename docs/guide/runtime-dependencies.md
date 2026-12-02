@@ -28,7 +28,7 @@ difference; the standardized ASCII spellings remain supported.
 | Consumer | Operation / compatibility policy |
 | --- | --- |
 | `headless.serve_headless` | Exact ordering against the historic `0.19.64` floor. Its rc/dev versions remain below that floor; post/local versions remain above it. A later prerelease still orders above the historic floor. |
-| Install lifecycle and setup verification | Canonical `>=0.20.0,<0.21.0` stable range. Final/post/local forms inside the bounds are accepted; all pre/dev forms are rejected. |
+| Install lifecycle and setup verification | Canonical `>=0.20.54,<0.21.0` stable range. Final/post/local forms inside the bounds are accepted; all pre/dev forms are rejected. |
 | Embedded Core provenance | Exact identity equality, including epoch/local labels, with existing duplicate-header, immutable snapshot, path and hash checks unchanged. |
 | Startup diagnostics | Normalization and numeric ordering; invalid values remain nonfatal and deterministically ordered. |
 | Module assembler | Build-only `packaging` validates wheel metadata and orders PyPI candidates. Invalid/pre/dev candidates are skipped individually instead of making the entire lookup fall back to its floor. |

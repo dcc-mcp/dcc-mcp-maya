@@ -151,9 +151,9 @@ jobs:
           mayapy -m pip install --upgrade "pip>=20.3,<24.1"
           # The declared Core floor. Core's adapter requirement policy allows a
           # declared range to span at most one minor line, so the floor must sit on
-          # the 0.20.x line the upper bound (<0.21.0) admits. 0.20.0 is the widest
-          # such patch and still ships a cp37 wheel.
-          mayapy -m pip install --only-binary=:all: "dcc-mcp-core==0.20.0"
+          # the 0.20.x line the upper bound (<0.21.0) admits.
+          # Core 0.20.54 ships the model-state schema and retains a cp37 wheel.
+          mayapy -m pip install --only-binary=:all: "dcc-mcp-core==0.20.54"
           mayapy -m pip install -e ".[dev]"
 
       - name: Verify native core cp37 wheel
@@ -165,7 +165,7 @@ jobs:
           import dcc_mcp_core
 
           assert sys.version_info[:2] == (3, 7), sys.version
-          assert dcc_mcp_core.__version__ == '0.20.0', dcc_mcp_core.__version__
+          assert dcc_mcp_core.__version__ == '0.20.54', dcc_mcp_core.__version__
           core = importlib.import_module('dcc_mcp_core._core')
           print('Native core', dcc_mcp_core.__version__, core.__name__)
           "
