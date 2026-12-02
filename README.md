@@ -60,7 +60,8 @@ continue to use the MCP endpoint. Prefer typed skills and tools over raw scripts
 
 ### Install or update the CLI
 
-`dccmcp` is the preferred control path for every shell-capable agent. If
+`dccmcp` is the preferred control path for shell-capable agents.
+The `dcc-mcp-cli` executable remains a compatibility alias. If
 it is missing, ask the user before installing the latest official release:
 
 ```bash
@@ -75,10 +76,10 @@ Keep an official build current through the release manifest:
 
 ```bash
 dccmcp update check
-dccmcp update apply
+dccmcp update
 ```
 
-`update apply` downloads and stages the latest CLI for the next launch. It
+`update` checks, downloads, and stages the latest CLI for the next launch. It
 does not update a running `dcc-mcp-server`; update that server in its own
 environment.
 
@@ -91,7 +92,7 @@ dccmcp call <tool-slug> --json '{"key":"value"}'
 ```
 
 `dcc-types` reports release-catalog support; `list` reports live sessions. If a
-tool belongs to an inactive progressive skill, call `dccmcp load-skill <skill-name> --dcc-type maya` before retrying. For post-task improvement,
+search returns a `next_step`, follow it to load a skill, describe the tool, or call it as directed. For post-task improvement,
 attach a stable session id with `--meta-json`, query `dccmcp stats --range 24h --session-id <task-id>`, then pass the bounded evidence to the
 `review_skill_improvement` prompt from `dcc-mcp-skills-creator`.
 
