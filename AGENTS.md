@@ -6,27 +6,27 @@
 ## Agent Control Path
 
 AI agent runtimes default to the shared gateway through the
-`dcc-mcp` skill and `dcc-mcp-cli` REST commands:
+`dcc-mcp` skill and `dccmcp` REST commands:
 
 ```bash
-dcc-mcp-cli search --query "<task>" --dcc-type maya
-dcc-mcp-cli describe <tool-slug>
-dcc-mcp-cli call <tool-slug> --json '{"key":"value"}'
+dccmcp search --query "<task>" --dcc-type maya
+dccmcp describe <tool-slug>
+dccmcp call <tool-slug> --json '{"key":"value"}'
 ```
 
-Use `dcc-mcp-cli list` for live instances and `dcc-mcp-cli dcc-types` for
+Use `dccmcp list` for live instances and `dccmcp dcc-types` for
 release-catalog support. IDE users may continue to configure the gateway MCP
 endpoint; adapter-local Python start APIs are for host bootstrap and tests.
 
 ### CLI availability and updates
 
-If `dcc-mcp-cli` is missing, obtain user consent before using the official
+If `dccmcp` is missing, obtain user consent before using the official
 install commands in the README Agent workflow. Keep an official build current
 with:
 
 ```bash
-dcc-mcp-cli update check
-dcc-mcp-cli update apply
+dccmcp update check
+dccmcp update apply
 ```
 
 `update apply` stages the latest CLI for the next launch; it does not replace
@@ -39,7 +39,7 @@ a running server.
 `dcc-mcp-maya` embeds a standards-compliant MCP Streamable HTTP server directly inside Autodesk Maya. It exposes 212 Maya operations as MCP tools that any AI agent (Claude, Cursor, Gemini, etc.) can call over HTTP — no external gateway, no subprocess bridge.
 
 **Current version:** 0.9.45 <!-- x-release-please-version -->
-**Core dependency:** `dcc-mcp-core>=0.20.54,<0.21.0`
+**Core dependency:** `dcc-mcp-core>=0.22.2,<0.23.0`
 **Python:** 3.7+
 **Maya:** 2020+
 
@@ -359,7 +359,7 @@ One host can answer "which adapter version is this?" in several ways, and a
 stale install makes them disagree — `importlib.metadata.version('dcc-mcp-maya')`
 reports what `pip` recorded, while `dcc_mcp_maya.__version__` reports the module
 that is actually executing (also what the startup log, the MCP `initialize`
-response, and `dcc-mcp-cli` report).
+response, and `dccmcp` report).
 
 | Question | Answer |
 |-----------|--------|

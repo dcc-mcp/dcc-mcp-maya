@@ -26,7 +26,7 @@ exact MCP URL after startup, for example:
 
 Point a direct Streamable HTTP MCP host at the printed URL. For normal plugin
 deployments, use the stable gateway at `http://127.0.0.1:9765/mcp` and inspect
-instances with `dcc-mcp-cli list` instead of hardcoding an instance port.
+instances with `dccmcp list` instead of hardcoding an instance port.
 
 ## Custom skill example
 

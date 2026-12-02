@@ -1560,3 +1560,25 @@ def test_descriptor_uses_maya_platform_tokens(tmp_path, monkeypatch, host_platfo
     assert headers
     assert all("PLATFORM:{} ".format(token) in line for line in headers)
     assert "PLATFORM:macos" not in descriptor
+
+
+def test_detect_cli_migration_step_guides_legacy_cli_users_to_dccmcp(monkeypatch):
+    from dcc_mcp_maya import install
+
+    monkeypatch.setattr(
+        install.shutil,
+        "which",
+        lambda name: "/usr/bin/dcc-mcp-cli" if name == "dcc-mcp-cli" else None,
+    )
+    step = install._detect_cli_migration_step()
+    assert step is not None
+    assert step["id"] == "migrate_legacy_dcc_mcp_cli"
+    assert step["command"] == ["dcc-mcp-cli", "update", "check"]
+    assert "dccmcp" in step["why"]
+
+    monkeypatch.setattr(
+        install.shutil,
+        "which",
+        lambda name: "/usr/bin/dccmcp" if name == "dccmcp" else None,
+    )
+    assert install._detect_cli_migration_step() is None

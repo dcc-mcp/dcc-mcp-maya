@@ -190,7 +190,7 @@ if _server_instance and _server_instance.is_running:
 Once the server is running, query the MCP endpoint:
 
 ```bash
-# Set this from `dcc-mcp-cli list`, then list all available tools
+# Set this from `dccmcp list`, then list all available tools
 curl "$MCP_INSTANCE_URL" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'

@@ -56,7 +56,7 @@ The script:
 2. Installs this checkout into Maya with the sidecar extra:
    `mayapy -m pip install -e ".[sidecar]"`.
 3. Verifies adapter imports and requires the installed Core version to satisfy
-   `dcc-mcp-core>=0.20.54,<0.21.0`.
+   `dcc-mcp-core>=0.22.2,<0.23.0`.
 4. Writes reusable MCP JSON snippets under `.dcc-mcp/agent-setup/`.
 
 Use PyPI instead of the local checkout when setting up an end-user machine:
@@ -85,7 +85,7 @@ Plugin sidecar mode is the preferred default. Configure the MCP host with:
 }
 ```
 
-For an explicit direct connection, run `dcc-mcp-cli list` and use the exact
+For an explicit direct connection, run `dccmcp list` and use the exact
 instance URL published there; do not hardcode an instance port.
 
 When editing an existing MCP config, preserve unrelated servers. Merge only the
@@ -153,7 +153,7 @@ Expected behavior:
 - `mayapy` not found: ask for the exact Maya version and mayapy path.
 - Pip bootstrap fails: run `mayapy -m ensurepip --upgrade`, then repeat install.
 - MCP connection refused: Maya is not running, the plugin is not loaded, or the
-  host cached a stale direct URL; use gateway `9765` or refresh with `dcc-mcp-cli list`.
+  host cached a stale direct URL; use gateway `9765` or refresh with `dccmcp list`.
 - Tool missing: call `dcc_capability_manifest` or `search_skills`, then
   `load_skill("<skill-name>")`.
 - Plugin loaded but hangs: check Script Editor output, firewall/localhost

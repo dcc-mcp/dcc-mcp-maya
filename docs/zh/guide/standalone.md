@@ -16,7 +16,7 @@ mayapy maya_bootstrap.py
 ```
 
 默认由操作系统分配空闲实例端口。复制 bootstrap 输出的地址（或运行
-`dcc-mcp-cli list`），例如：
+`dccmcp list`），例如：
 
 ```text
 http://127.0.0.1:<assigned-port>/mcp
@@ -246,7 +246,7 @@ mayapy examples/standalone/run_maya_mcp.py
 
 | 现象 | 处理 |
 |---|---|
-| MCP host 连不上 | 确认 `mayapy` 进程还在，并运行 `dcc-mcp-cli list` 刷新实例直连地址。 |
+| MCP host 连不上 | 确认 `mayapy` 进程还在，并运行 `dccmcp list` 刷新实例直连地址。 |
 | 工具需要 viewport 或 modelPanel | 使用 GUI 插件模式；headless Maya 没有交互视口。 |
 | 找不到自定义 skill | 将 `DCC_MCP_MAYA_SKILL_PATHS` 设为 skill package 的父目录，然后重启 standalone 服务。 |
 | 并发调用破坏场景状态 | 所有触碰 Maya 的工具都走 `affinity: main`；`MayaStandaloneDispatcher` 会串行化执行。 |
