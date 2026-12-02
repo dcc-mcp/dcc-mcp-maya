@@ -411,3 +411,69 @@ def test_bake_textures_retains_outputs_and_actual_cleanup_error(
     )
     assert result["context"]["error_type"] == error_class.__name__
     assert error_class.__name__ + ": " + cleanup_stage + " cleanup failed" in result["context"]["traceback"]
+
+
+def test_bake_ambient_occlusion_uses_arnold_and_restores_assignments(tmp_path):
+    cmds = MagicMock()
+    cmds.pluginInfo.return_value = True
+    cmds.objExists.return_value = True
+    cmds.shadingNode.return_value = "_tmp_ao_shader"
+    cmds.sets.side_effect = lambda *args, **kwargs: "_tmp_ao_sg" if kwargs.get("empty") else None
+    cmds.listHistory.return_value = ["meshShape"]
+    cmds.listConnections.return_value = ["heroSG"]
+    out_file = tmp_path / "hero_ao.png"
+
+    def convert(shader, obj, **kwargs):
+        assert shader == "_tmp_ao_shader"
+        assert obj == "hero"
+        out_file.write_bytes(b"ao-bytes")
+        return ["bakedAO"]
+
+    cmds.convertSolidTx.side_effect = convert
+
+    result = load_and_call(
+        "maya-texture-bake/scripts/bake_ambient_occlusion.py",
+        cmds,
+        "main",
+        objects=["hero"],
+        output_dir=str(tmp_path),
+        resolution=256,
+        samples=32,
+        max_distance=5.0,
+    )
+
+    assert result["success"] is True, result
+    assert result["context"]["baked_files"] == [str(out_file)]
+    assert result["context"]["backend"] == "maya.arnold.aiAmbientOcclusion"
+    cmds.shadingNode.assert_called_once_with("aiAmbientOcclusion", asShader=True, name="_tmp_ao_shader")
+    cmds.setAttr.assert_any_call("_tmp_ao_shader.samples", 32)
+    cmds.setAttr.assert_any_call("_tmp_ao_shader.farClip", 5.0)
+    cmds.connectAttr.assert_called_once_with("_tmp_ao_shader.outColor", "_tmp_ao_sg.surfaceShader", force=True)
+    cmds.sets.assert_any_call("hero", edit=True, forceElement="heroSG")
+    cmds.delete.assert_called_once_with("_tmp_ao_sg", "_tmp_ao_shader")
+
+
+def test_bake_ambient_occlusion_fails_closed_when_arnold_unavailable(tmp_path):
+    cmds = MagicMock()
+    cmds.pluginInfo.return_value = False
+
+    result = load_and_call(
+        "maya-texture-bake/scripts/bake_ambient_occlusion.py",
+        cmds,
+        "main",
+        objects=["hero"],
+        output_dir=str(tmp_path),
+    )
+
+    assert result["success"] is False
+    assert result["context"]["error_code"] == "ARNOLD_UNAVAILABLE"
+    cmds.shadingNode.assert_not_called()
+
+
+def test_src_has_no_mentalray_references():
+    src_root = Path(__file__).parents[1] / "src" / "dcc_mcp_maya"
+    for path in src_root.rglob("*"):
+        if path.is_file() and path.suffix in {".py", ".md", ".yaml"}:
+            text = path.read_text(encoding="utf-8")
+            assert "mib_amb_occlusion" not in text, str(path)
+            assert "mentalRay" not in text, str(path)

@@ -836,3 +836,104 @@ def test_curve_infinity_readback_rejects_unused_native_enum():
         reader._infinity_name(2)
     with pytest.raises(RuntimeError, match="unknown postInfinity"):
         writer._read_infinity(cmds, "curve1", "postInfinity")
+
+
+def test_create_joint_chain_builds_oriented_hierarchy_and_validates_schema():
+    schema = _tool("maya-rigging", "create_joint_chain")["output_schema"]
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+
+    cmds = MagicMock()
+    existing = {"|rig"}
+    created_calls = []
+    cmds.objExists.side_effect = lambda node: node in existing
+
+    def _joint(*args, **kwargs):
+        if kwargs.get("edit"):
+            return args[0]
+        name = kwargs["name"]
+        long_name = "|rig|{}".format(name)
+        existing.add(long_name)
+        created_calls.append((name, kwargs["position"]))
+        return name
+
+    cmds.joint.side_effect = _joint
+    cmds.ls.side_effect = lambda node, **_kwargs: ["|rig|{}".format(node)]
+
+    result = _dispatch_skill_script(
+        "maya-rigging",
+        "create_joint_chain",
+        cmds,
+        positions=[[0, 0, 0], [0, 5, 0], [0, 10, 0]],
+        name_prefix="spine",
+        orient_joint="xyz",
+        secondary_axis_orient="yup",
+        parent="|rig",
+        radius=0.5,
+    )
+
+    assert result["success"] is True, result
+    validator.validate(result["context"])
+    assert result["context"]["joints"] == ["|rig|spine_1", "|rig|spine_2", "|rig|spine_3"]
+    assert result["context"]["root_joint"] == "|rig|spine_1"
+    assert result["context"]["end_joint"] == "|rig|spine_3"
+    assert result["context"]["count"] == 3
+    cmds.select.assert_called_once_with("|rig", replace=True)
+    cmds.joint.assert_any_call(
+        "|rig|spine_1",
+        edit=True,
+        orientJoint="xyz",
+        secondaryAxisOrient="yup",
+        children=True,
+        zeroScaleOrient=True,
+    )
+    cmds.setAttr.assert_any_call("|rig|spine_1.radius", 0.5)
+
+
+def test_create_joint_chain_rejects_invalid_positions_before_mutation():
+    cmds = MagicMock()
+    result = load_and_call(
+        "maya-rigging/scripts/create_joint_chain.py",
+        cmds,
+        "main",
+        positions=[[0, 0, 0]],
+    )
+    assert result["success"] is False
+    cmds.joint.assert_not_called()
+
+
+def test_create_joint_chain_rolls_back_partial_joints_on_failure():
+    cmds = MagicMock()
+    existing = set()
+    cmds.objExists.side_effect = lambda node: node in existing
+
+    def _joint(*args, **kwargs):
+        if kwargs.get("edit"):
+            raise RuntimeError("orient failed")
+        name = kwargs["name"]
+        long_name = "|{}".format(name)
+        existing.add(long_name)
+        return name
+
+    cmds.joint.side_effect = _joint
+    cmds.ls.side_effect = lambda node, **_kwargs: ["|{}".format(node)]
+    cmds.delete.side_effect = lambda node: existing.discard(node)
+
+    result = load_and_call(
+        "maya-rigging/scripts/create_joint_chain.py",
+        cmds,
+        "main",
+        positions=[[0, 0, 0], [1, 0, 0]],
+        name_prefix="arm",
+    )
+
+    assert result["success"] is False
+    assert existing == set()
+
+
+def test_animation_bake_tools_declare_async_with_timeout_hint():
+    for tool_name in ("bake_constraints", "bake_simulation"):
+        tool = _tool("maya-animation", tool_name)
+        assert tool["execution"] == "async"
+        assert tool["affinity"] == "main"
+        assert tool["timeout_hint_secs"] >= 60

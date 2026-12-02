@@ -108,12 +108,14 @@ result = maya_render__render_frame(camera="persp", frame=1, return_base64=True)
 
 ## Scripts
 
-- `set_render_settings` — Set render parameters (resolution, frame range, renderer, image format)
+- `set_render_settings` — Set render parameters (resolution, frame range, renderer, image format, output path, and bounded Arnold sampling controls) with native readback and rollback
+- `set_aov` — Add, list, or remove bounded Arnold AOVs (`aiAOV`) with exact native readback
+- `set_exposure` — Set bounded Arnold exposure (`aiExposure`, -20..20 stops) on a camera or light with native readback and rollback
 - `get_render_settings` — Query current render settings
 - `get_scene_render_stats` — Query render-facing scene statistics
 - `set_render_quality` — Set render quality presets
-- `capture_viewport` — Capture the active viewport as a base64-encoded PNG
-- `playblast` — Capture a single viewport frame as a base64-encoded PNG
+- `capture_viewport` — Capture the active viewport as a base64-encoded PNG (rejects empty and uniform solid-color captures with `UNIFORM_CAPTURE`)
+- `playblast` — Capture a single viewport frame as a base64-encoded PNG (preflights viewport visibility and rejects uniform solid-color captures with `UNIFORM_CAPTURE`)
 - `render_frame` — Render a single frame to disk using the active renderer (Arnold / Maya Software).
   Independent of model panels and playblast — works when Maya is minimized or in batch mode.
   Supports Arnold render via MEL invocations (`arnoldRender`) and Maya Software via `cmds.render`.

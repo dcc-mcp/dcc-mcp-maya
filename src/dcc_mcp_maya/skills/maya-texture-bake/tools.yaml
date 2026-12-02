@@ -129,7 +129,7 @@ tools:
   annotations:
     idempotent_hint: true
   group: shading-lighting
-  description: Set color management settings in the current Maya scene.
+  description: Set basic color management settings in the current Maya scene (prefer maya_render__configure_color_management for OCIO config and view transform setup).
   input_schema:
     type: object
     properties:

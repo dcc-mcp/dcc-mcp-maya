@@ -12,6 +12,8 @@ from typing import Optional, Tuple
 # Import local modules
 from dcc_mcp_core.skill import skill_entry, skill_error, skill_exception, skill_success
 
+from dcc_mcp_maya._viewport_capture import validate_captured_png, viewport_capture_preflight
+
 _MAX_PLAYBLAST_DIM = 8192
 
 
@@ -105,6 +107,10 @@ def playblast(
     try:
         import maya.cmds as cmds  # noqa: PLC0415
 
+        preflight_error = viewport_capture_preflight(cmds)
+        if preflight_error is not None:
+            return preflight_error
+
         img_path: Optional[str] = None
         if frame is None:
             frame = cmds.currentTime(query=True)
@@ -158,6 +164,19 @@ def playblast(
         tmp_png = "{}.png".format(tmp_base)
         if tmp_png != img_path:
             _unlink_if_exists(tmp_png)
+
+        uniform_error = validate_captured_png(img_bytes)
+        if uniform_error is not None:
+            uniform_error.setdefault("context", {}).update(
+                frame=frame,
+                width=width,
+                height=height,
+                off_screen=True,
+                model_panel=model_panel,
+                viewport_renderer=viewport_renderer,
+                visible_model_panels=visible_panels,
+            )
+            return uniform_error
 
         img_b64 = base64.b64encode(img_bytes).decode("ascii")
 

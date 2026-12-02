@@ -12,7 +12,7 @@ from typing import Optional, Tuple
 # Import local modules
 from dcc_mcp_core.skill import skill_entry, skill_error, skill_exception, skill_success
 
-from dcc_mcp_maya._viewport_capture import viewport_capture_preflight
+from dcc_mcp_maya._viewport_capture import validate_captured_png, viewport_capture_preflight
 
 _MAX_PLAYBLAST_DIM = 8192
 
@@ -202,6 +202,21 @@ def capture_viewport(
         returned_path = cmds.playblast(**playblast_kwargs)
         img_path = _capture_image_path(capture_dir.name, returned_path)
         img_bytes = _read_nonempty_png(img_path)
+        uniform_error = validate_captured_png(img_bytes)
+        if uniform_error is not None:
+            uniform_error.setdefault("context", {}).update(
+                width=width,
+                height=height,
+                frame=frame,
+                off_screen=bool(off_screen),
+                view_fit=bool(view_fit),
+                view_fit_applied=view_fit_applied,
+                model_panel=model_panel,
+                viewport_renderer=viewport_renderer,
+                visible_model_panels=visible_panels,
+            )
+            result = uniform_error
+            return result
 
         encoded = base64.b64encode(img_bytes).decode("ascii")
         result = skill_success(

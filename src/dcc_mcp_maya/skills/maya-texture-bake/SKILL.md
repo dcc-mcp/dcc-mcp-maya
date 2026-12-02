@@ -45,6 +45,7 @@ in `tools.yaml`.
   Renderer and selection are restored; partial failures retain verified files
   and report per-object errors. `overscan` is retained but unused.
 - `bake_lighting` — Bake full lighting (diffuse + shadows) to a texture via `convertLightmap`
-- `bake_ambient_occlusion` — Bake AO using a `mib_amb_occlusion` shader
+- `bake_ambient_occlusion` — Bake AO using an Arnold `aiAmbientOcclusion` shader (requires `mtoa`; legacy mental-ray removed)
 - `transfer_maps` — Transfer normals/displacement/diffuse from high-res to low-res mesh
 - `list_bake_sets` — List existing bake set nodes in the scene
+- `set_color_management` — Set basic scene color management preferences (for full OCIO config/display/view configuration, use `maya_render__configure_color_management`)

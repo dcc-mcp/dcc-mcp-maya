@@ -216,12 +216,33 @@ def _feedback_payload_error(reason: str, *, request_id: Any, **context: Any) -> 
     )
 
 
+def _registered_tools_for_skill(server: Any, skill_name: str) -> list[str]:
+    """Return sorted action names registered for *skill_name*."""
+    list_actions = getattr(server, "list_actions", None)
+    if not callable(list_actions):
+        return []
+    try:
+        actions = list_actions() or ()
+    except Exception:  # noqa: BLE001
+        return []
+    skill_prefix = "{}__".format(skill_name.replace("-", "_"))
+    names: list[str] = []
+    for action in actions:
+        name = _attr_or_item(action, "name")
+        if not isinstance(name, str) or not name:
+            continue
+        owner = _attr_or_item(action, "skill_name") or _attr_or_item(action, "skill") or ""
+        if owner == skill_name or name.startswith(skill_prefix):
+            names.append(name)
+    return sorted(set(names))
+
+
 def _handle_load_skill(
     args: Mapping[str, Any],
     server: Any,
     request_id: Any,
 ) -> dict[str, Any]:
-    """Handle ``load_skill`` by calling ``server.load_skill()``."""
+    """Handle ``load_skill`` by calling ``server.load_skill()`` (reloading paths on miss)."""
     skill_name = args.get("skill_name") if isinstance(args, Mapping) else None
     if not isinstance(skill_name, str) or not skill_name.strip():
         return _error_envelope(
@@ -232,12 +253,19 @@ def _handle_load_skill(
             reason="missing-skill-name",
         )
 
-    loaded = server.load_skill(skill_name)
+    loaded = bool(server.load_skill(skill_name))
+    if not loaded:
+        reload_paths = getattr(server, "reload_skill_paths", None)
+        if callable(reload_paths):
+            reload_paths()
+            loaded = bool(server.load_skill(skill_name))
+
     if loaded:
         return {
             "success": True,
             "loaded": True,
             "skill_name": skill_name,
+            "registered_tools": _registered_tools_for_skill(server, skill_name),
             "message": f"Skill '{skill_name}' loaded successfully",
             "request_id": request_id or "",
             "action": "load_skill",
