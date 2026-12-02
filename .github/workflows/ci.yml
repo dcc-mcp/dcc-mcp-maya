@@ -147,28 +147,47 @@ jobs:
       - name: Install dependencies into mayapy
         run: |
           mayapy -m pip install --quiet certifi
-          export SSL_CERT_FILE="$(mayapy -c 'import certifi; print(certifi.where())')"
+          SSL_CERT_FILE="$(mayapy -c 'import certifi; print(certifi.where())')"
+          export SSL_CERT_FILE
           mayapy -m pip install --upgrade "pip>=20.3,<24.1"
-          # The declared Core floor. Core's adapter requirement policy allows a
-          # declared range to span at most one minor line, so the floor must sit on
-          # the 0.20.x line the upper bound (<0.21.0) admits.
-          # Core 0.20.54 ships the model-state schema and retains a cp37 wheel.
-          mayapy -m pip install --only-binary=:all: "dcc-mcp-core==0.20.54"
-          mayapy -m pip install -e ".[dev]"
+          mayapy -m pip install 'packaging>=21.3' tomli
+
+          # Resolve and install the declared floor in the same transaction as
+          # the adapter, so pip cannot silently replace it during setup.
+          core_floor="$(mayapy - <<'PY'
+          import tomli
+          from packaging.requirements import Requirement
+
+          with open("pyproject.toml", "rb") as project:
+              dependencies = tomli.load(project)["project"]["dependencies"]
+          core = next(requirement for requirement in map(Requirement, dependencies) if requirement.name == "dcc-mcp-core")
+          (floor,) = (specifier.version for specifier in core.specifier if specifier.operator == ">=")
+          print(floor)
+          PY
+          )"
+          mayapy -m pip install --only-binary=dcc-mcp-core "dcc-mcp-core==$core_floor" -e ".[dev]"
+          echo "MAYA_CI_CORE_FLOOR=$core_floor" >> "$GITHUB_ENV"
 
       - name: Verify native core cp37 wheel
+        shell: bash
         run: |
-          mayapy -c "
+          mayapy - <<'PY'
           import importlib
+          import importlib.machinery
+          import os
           import sys
 
           import dcc_mcp_core
+          from dcc_mcp_maya.install import MIN_CORE_VERSION
 
           assert sys.version_info[:2] == (3, 7), sys.version
-          assert dcc_mcp_core.__version__ == '0.20.54', dcc_mcp_core.__version__
-          core = importlib.import_module('dcc_mcp_core._core')
-          print('Native core', dcc_mcp_core.__version__, core.__name__)
-          "
+          expected = os.environ["MAYA_CI_CORE_FLOOR"]
+          assert expected == MIN_CORE_VERSION, (expected, MIN_CORE_VERSION)
+          assert dcc_mcp_core.__version__ == expected, (expected, dcc_mcp_core.__version__, dcc_mcp_core.__file__)
+          core = importlib.import_module("dcc_mcp_core._core")
+          assert isinstance(core.__loader__, importlib.machinery.ExtensionFileLoader), core.__loader__
+          print("Native core", dcc_mcp_core.__version__, core.__file__)
+          PY
 
       - name: Install preflight in fresh mayapy
         run: mayapy -m pytest tests/e2e_standalone/test_install_probe.py -m e2e -v --tb=short
