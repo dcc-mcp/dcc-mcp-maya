@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.9.46](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.45...v0.9.46) (2026-12-02)
+
+
+### Features
+
+* add Maya modeling validation skill ([71ea967](https://github.com/dcc-mcp/dcc-mcp-maya/commit/71ea967b5120058e79622bc3c0e1ae6271d22d1e))
+* adopt dcc-mcp-core 0.22.2 and migrate CLI docs to dccmcp ([#621](https://github.com/dcc-mcp/dcc-mcp-maya/issues/621)) ([1e6579d](https://github.com/dcc-mcp/dcc-mcp-maya/commit/1e6579d4f7a640cf69d1e865b27b315ff0855544))
+* complete render, texture, rigging, and sidecar issue closures ([#619](https://github.com/dcc-mcp/dcc-mcp-maya/issues/619)) ([ab53e4f](https://github.com/dcc-mcp/dcc-mcp-maya/commit/ab53e4f01f86f9d24e13016fb9ccbca7aaa2de86))
+* **maya-mesh-ops:** add typed extrude, bevel, inset, boolean, and edge-loop verbs ([#622](https://github.com/dcc-mcp/dcc-mcp-maya/issues/622)) ([8944099](https://github.com/dcc-mcp/dcc-mcp-maya/commit/8944099d8bf925c6697e928ba132cf902c4e4be9))
+
+
+### Bug Fixes
+
+* align Maya registration with Core updates ([ae13fc2](https://github.com/dcc-mcp/dcc-mcp-maya/commit/ae13fc26a73b2319c6b39f008dd577714ed66944))
+* complete Maya modeling evidence ([18c7917](https://github.com/dcc-mcp/dcc-mcp-maya/commit/18c7917c14b70391243711e7ead8501486f961a9))
+* harden Maya model evidence ([aa22000](https://github.com/dcc-mcp/dcc-mcp-maya/commit/aa220006703e4b54d87d6b82fefce20464159268))
+* harden Maya modeling validation ([a8131bc](https://github.com/dcc-mcp/dcc-mcp-maya/commit/a8131bcef05320201b585b80af4d39560a1a2953))
+* harden Maya modeling validation evidence ([3bf9cbf](https://github.com/dcc-mcp/dcc-mcp-maya/commit/3bf9cbfe7575cdaed32a688315525a19b46dc45f))
+* pin legacy Python CI runners ([7dbbbd9](https://github.com/dcc-mcp/dcc-mcp-maya/commit/7dbbbd935563fe40fb2b41650208dd47cd3f13c8))
+* reject Maya components in array verification ([cae1326](https://github.com/dcc-mcp/dcc-mcp-maya/commit/cae13261edf5705e9fbb5f1bae09aeebeb88b530))
+* require Core 0.20.54 for Maya modeling validation ([3acb090](https://github.com/dcc-mcp/dcc-mcp-maya/commit/3acb090a91ff9b45083d345f2ec517f12c1c9c4f))
+* support legacy Python CI ([1a88096](https://github.com/dcc-mcp/dcc-mcp-maya/commit/1a88096551bdc0490944a7b7444b697d5f81b94c))
+
+
+### Documentation
+
+* refresh the generated DCC-MCP host matrix pointer ([#615](https://github.com/dcc-mcp/dcc-mcp-maya/issues/615)) ([d19f64a](https://github.com/dcc-mcp/dcc-mcp-maya/commit/d19f64af3788211067c120d48445220a4ee305b0))
+
 ## [0.9.45](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.44...v0.9.45) (2026-11-01)
 
 
