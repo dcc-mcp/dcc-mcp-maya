@@ -138,6 +138,9 @@ TOOL_OVERRIDES: Dict[Tuple[str, str], ExecAffinity] = {
     # SPEC["plan_comp_outputs"] in tools/_gen_render_tools.py - the drift test
     # tests/test_gen_render_tools.py fails when the two disagree.
     ("maya-render-setup", "plan_comp_outputs"): ("sync", "any", None),
+    # maya-animation long-running bakes (#493)
+    ("maya-animation", "bake_constraints"): ("async", "main", 600),
+    ("maya-animation", "bake_simulation"): ("async", "main", 600),
     # maya-render long-running overrides (playblast/capture hit render engine)
     ("maya-render", "get_render_settings"): ("sync", "main", None),
     ("maya-render", "set_render_settings"): ("sync", "main", None),

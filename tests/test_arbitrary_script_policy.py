@@ -230,6 +230,7 @@ REVIEWED_NON_CODE_BEARING = {
     "maya-geometry/export_obj": "fixed OBJ exporter plug-in name",
     "maya-geometry/export_alembic": "fixed Alembic exporter plug-in name",
     "maya-import-to-scene/import_to_scene": "fixed FBX import templates from typed params",
+    "maya-light-rig/create_three_point_rig": "fixed mtoa plug-in name",
     "maya-pipeline/publish_asset": "fixed FBX export template from typed params",
     "maya-plugins/unload_plugin": "removes code, does not introduce it",
     "maya-plugins/list_plugins": "read-only plug-in inspection",
@@ -239,6 +240,7 @@ REVIEWED_NON_CODE_BEARING = {
     "maya-render/playblast_to_mp4": "fixed ffmpeg subprocess command, no caller code",
     "maya-render/render_frame": "fixed render MEL templates from typed params",
     "maya-render/render_scene": "fixed render MEL templates from typed params",
+    "maya-render/set_aov": "fixed mtoa plug-in name",
     "maya-render-farm/get_render_job_status": "fixed Deadline CLI query, no caller code",
     "maya-render-farm/submit_to_deadline": "fixed Deadline CLI submission, no caller code",
     "maya-render-setup/list_render_layers": "fixed render-setup plug-in name",
@@ -251,6 +253,7 @@ REVIEWED_NON_CODE_BEARING = {
     "maya-shot-export/export_camera": "fixed FBX export templates from typed params",
     "maya-shot-export/export_shot_alembic": "fixed Alembic exporter plug-in name",
     "maya-shot-export/export_shot_fbx": "fixed FBX export templates from typed params",
+    "maya-texture-bake/bake_ambient_occlusion": "fixed mtoa plug-in name",
 }
 
 CODE_EVAL_PRIMITIVES = re.compile(

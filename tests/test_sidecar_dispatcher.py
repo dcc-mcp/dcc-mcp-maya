@@ -473,3 +473,55 @@ def test_feedback_builtin_rejects_malformed_reports_without_recording(args, reas
     assert envelope["error"] == "payload-malformed"
     assert envelope["context"]["reason"] == reason
     assert get_feedback_entries() == []
+
+
+def test_load_skill_reloads_paths_on_miss_and_enables_immediate_sidecar_dispatch(tmp_path):
+    script = tmp_path / "get_preset.py"
+    script.write_text(
+        "def main(**kwargs):\n    return {'success': True, 'message': 'ok', 'context': {'preset': 'studio'}}\n",
+        encoding="utf-8",
+    )
+
+    class _DynamicSkillServer:
+        def __init__(self):
+            self._reloaded = False
+            self._loaded = False
+
+        def reload_skill_paths(self):
+            self._reloaded = True
+            return 1
+
+        def load_skill(self, name):
+            if name == "lookdev-turntable" and self._reloaded:
+                self._loaded = True
+                return True
+            return False
+
+        def list_actions(self):
+            if not self._loaded:
+                return []
+            return [
+                {
+                    "name": "lookdev_turntable__get_preset",
+                    "skill_name": "lookdev-turntable",
+                    "source_file": str(script),
+                    "affinity": "main",
+                    "execution": "sync",
+                }
+            ]
+
+    server = _DynamicSkillServer()
+    load_resp = dispatch_payload(
+        {"action": "load_skill", "args": {"skill_name": "lookdev-turntable"}, "request_id": "req-load"},
+        server_lookup=lambda: server,
+    )
+    assert load_resp["success"] is True, load_resp
+    assert load_resp["loaded"] is True
+    assert load_resp["registered_tools"] == ["lookdev_turntable__get_preset"]
+
+    call_resp = dispatch_payload(
+        {"action": "lookdev_turntable__get_preset", "args": {}, "request_id": "req-call"},
+        server_lookup=lambda: server,
+    )
+    assert call_resp["success"] is True, call_resp
+    assert call_resp["context"]["preset"] == "studio"

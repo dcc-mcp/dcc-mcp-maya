@@ -1,9 +1,10 @@
 tools:
 - name: bake_constraints
-  execution: sync
-  affinity: main
-  group: animation
   description: Bake constraints in the current Maya scene.
+  execution: async
+  affinity: main
+  timeout_hint_secs: 600
+  group: animation
   input_schema:
     type: object
     properties:
@@ -28,8 +29,9 @@ tools:
         default: false
 - name: bake_simulation
   description: Bake simulation / constraints to keyframes on objects
-  execution: sync
+  execution: async
   affinity: main
+  timeout_hint_secs: 600
   group: animation
   input_schema:
     type: object
@@ -83,16 +85,16 @@ tools:
     required:
     - object_name
 - name: export_animation_curves
+  description: "Export animation curves from the Maya scene to a host path. Pass an\
+    \ absolute or workspace-relative file path; the parent directory must exist and\
+    \ be writable. Use for backup or transfer of curve data \u2014 verify disk space\
+    \ on long takes."
   execution: sync
   affinity: main
   annotations:
     read_only_hint: true
     idempotent_hint: true
   group: animation
-  description: Export animation curves from the Maya scene to a host path. Pass an
-    absolute or workspace-relative file path; the parent directory must exist and
-    be writable. Use for backup or transfer of curve data — verify disk space on long
-    takes.
   input_schema:
     type: object
     properties:
@@ -281,13 +283,13 @@ tools:
             type: string
             minLength: 1
 - name: get_frame_range
+  description: Get the scene animation frame range without modifying the Maya scene.
   execution: sync
   affinity: main
   annotations:
     read_only_hint: true
     idempotent_hint: true
   group: animation
-  description: Get the scene animation frame range without modifying the Maya scene.
   input_schema:
     type: object
     additionalProperties: false
@@ -309,12 +311,12 @@ tools:
     required:
     - object_name
 - name: import_animation_curves
-  execution: sync
-  affinity: main
-  group: animation
   description: Import animation curves from a file on disk into the Maya scene. Source
     path must exist (expand ~ and env vars first); prefer absolute paths. On failure,
     check file format and Maya version compatibility before retrying.
+  execution: sync
+  affinity: main
+  group: animation
   input_schema:
     type: object
     properties:
@@ -328,13 +330,13 @@ tools:
     required:
     - file_path
 - name: list_animation_curves
+  description: List animation curves without modifying the Maya scene.
   execution: sync
   affinity: main
   annotations:
     read_only_hint: true
     idempotent_hint: true
   group: animation
-  description: List animation curves without modifying the Maya scene.
   input_schema:
     type: object
     properties:
@@ -345,23 +347,23 @@ tools:
     required:
     - object_name
 - name: query_scene_time_info
+  description: Query scene time settings without modifying the Maya scene.
   execution: sync
   affinity: main
   annotations:
     read_only_hint: true
     idempotent_hint: true
   group: animation
-  description: Query scene time settings without modifying the Maya scene.
   input_schema:
     type: object
     additionalProperties: false
 - name: set_animation_curve_tangent
+  description: Set animation curve tangents in the current Maya scene.
   execution: sync
   affinity: main
   annotations:
     idempotent_hint: true
   group: animation
-  description: Set animation curve tangents in the current Maya scene.
   input_schema:
     type: object
     properties:

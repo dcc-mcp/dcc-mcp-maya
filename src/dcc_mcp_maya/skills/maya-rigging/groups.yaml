@@ -12,6 +12,7 @@ groups:
   - create_guide_curve
   - create_ik_handle
   - create_joint
+  - create_joint_chain
   - create_rig_control
   - detect_rig_frameworks
   - export_rig_state

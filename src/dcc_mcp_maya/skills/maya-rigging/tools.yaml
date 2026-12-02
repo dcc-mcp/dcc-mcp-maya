@@ -306,6 +306,99 @@ tools:
         maxItems: 3
       parent:
         type: string
+- name: create_joint_chain
+  description: Create a connected, oriented Maya joint chain from an ordered list of
+    world-space positions with canonical DAG readback.
+  execution: sync
+  affinity: main
+  annotations:
+    read_only_hint: false
+    destructive_hint: false
+    idempotent_hint: false
+    open_world_hint: false
+  group: rigging
+  input_schema:
+    type: object
+    additionalProperties: false
+    required:
+    - positions
+    properties:
+      positions:
+        type: array
+        minItems: 2
+        maxItems: 128
+        items:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+      name_prefix:
+        type: string
+        minLength: 1
+        maxLength: 128
+        default: joint
+      orient_joint:
+        type: string
+        enum:
+        - xyz
+        - yzx
+        - zxy
+        - zyx
+        - yxz
+        - xzy
+        - none
+        default: xyz
+      secondary_axis_orient:
+        type: string
+        enum:
+        - xup
+        - xdown
+        - yup
+        - ydown
+        - zup
+        - zdown
+        - none
+        default: yup
+      parent:
+        type: string
+      radius:
+        type: number
+        exclusiveMinimum: 0.0
+  output_schema:
+    type: object
+    additionalProperties: false
+    required:
+    - joints
+    - root_joint
+    - end_joint
+    - count
+    - orient_joint
+    - secondary_axis_orient
+    - parent
+    properties:
+      joints:
+        type: array
+        minItems: 2
+        maxItems: 128
+        items:
+          type: string
+      root_joint:
+        type: string
+      end_joint:
+        type: string
+      count:
+        type: integer
+        minimum: 2
+        maximum: 128
+      orient_joint:
+        type: string
+      secondary_axis_orient:
+        type: string
+      parent:
+        type:
+        - string
+        - 'null'
 - name: create_rig_control
   description: Create a rig control curve with optional offset groups and constraints.
   execution: sync

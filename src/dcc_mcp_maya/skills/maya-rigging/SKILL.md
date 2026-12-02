@@ -50,6 +50,9 @@ native value before reporting success.
 `export_rig_state` deterministically reports bounded joint hierarchy,
 constraints, NURBS controls, and per-skin normalization health. Large rigs fail
 closed instead of returning a partial snapshot.
+`create_joint_chain` creates and orients a multi-joint hierarchy from ordered
+world positions in one typed call with canonical long DAG readback and
+rollback on partial creation failure.
 
 `create_guide_curve` is the bounded guide-authoring contract: every open curve
 has one cluster ID, one solid RGB viewport color, root-to-tip CV order, arc

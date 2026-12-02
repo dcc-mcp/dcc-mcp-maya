@@ -112,7 +112,9 @@ def _configure_hidden_maya_window(cmds, panel="modelPanel4"):
 def test_set_render_settings_initializes_missing_arnold_defaults():
     cmds = MagicMock()
     created = {"value": False}
-    cmds.getAttr.return_value = "arnold"
+    attrs = {"defaultRenderGlobals.currentRenderer": "arnold", "defaultRenderGlobals.imageFormat": 8}
+    cmds.getAttr.side_effect = lambda attr: attrs.get(attr, "arnold")
+    cmds.setAttr.side_effect = lambda attr, value, **_kwargs: attrs.__setitem__(attr, value)
     cmds.objExists.side_effect = lambda name: created["value"] if name == "defaultArnoldDriver" else True
     mtoa = ModuleType("mtoa")
     mtoa_core = ModuleType("mtoa.core")
