@@ -478,3 +478,231 @@ def test_existing_modeling_deltas_publish_typed_readback_contracts():
         if variant.get("type") == "array"
     )
     assert array_variant["maxItems"] == 256
+
+
+# ---------------------------------------------------------------------------
+# Issue #492: minimal typed polygon-modeling vocabulary verbs
+# ---------------------------------------------------------------------------
+
+
+def test_mesh_ops_exposes_issue_492_modeling_verbs():
+    tools = yaml.safe_load((SKILL_ROOT / "tools.yaml").read_text(encoding="utf-8"))["tools"]
+    tool_map = {item["name"]: item for item in tools}
+    groups = yaml.safe_load((SKILL_ROOT / "groups.yaml").read_text(encoding="utf-8"))["groups"]
+    modeling_group = next(g for g in groups if g["name"] == "modeling")
+
+    for verb in ("extrude_faces", "bevel_edges", "inset", "boolean_op", "add_edge_loop"):
+        assert verb in tool_map, f"{verb} missing from maya-mesh-ops/tools.yaml"
+        assert verb in modeling_group["tools"], f"{verb} missing from modeling group"
+        assert tool_map[verb]["affinity"] == "main"
+        assert tool_map[verb]["input_schema"]["additionalProperties"] is False
+
+
+def test_extrude_faces_happy_and_validation():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    cmds.polyEvaluate.side_effect = [6, 10, 12]
+    cmds.polyExtrudeFacet.return_value = ["polyExtrudeFace1"]
+
+    res = load_and_call(
+        "maya-mesh-ops/scripts/extrude_faces.py",
+        cmds,
+        "main",
+        object_name="pCube1",
+        face_indices=[0, 2],
+        thickness=0.5,
+        divisions=2,
+    )
+    assert res["success"] is True
+    assert res["context"]["extrude_node"] == "polyExtrudeFace1"
+    assert res["context"]["previous_face_count"] == 6
+    assert res["context"]["face_count"] == 10
+    assert res["context"]["vertex_count"] == 12
+    cmds.polyExtrudeFacet.assert_called_once_with(
+        "pCube1.f[0]",
+        "pCube1.f[2]",
+        localTranslateZ=0.0,
+        thickness=0.5,
+        offset=0.0,
+        divisions=2,
+        keepFacesTogether=True,
+        constructionHistory=True,
+    )
+
+    bad = load_and_call(
+        "maya-mesh-ops/scripts/extrude_faces.py",
+        cmds,
+        "main",
+        object_name="pCube1",
+        face_indices=[],
+    )
+    assert bad["success"] is False
+
+    cmds.objExists.return_value = False
+    missing = load_and_call(
+        "maya-mesh-ops/scripts/extrude_faces.py",
+        cmds,
+        "main",
+        object_name="missingMesh",
+        face_indices=[0],
+    )
+    assert missing["success"] is False
+
+
+def test_bevel_edges_happy_and_validation():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    cmds.polyEvaluate.side_effect = [12, 24, 14]
+    cmds.polyBevel3.return_value = ["polyBevel1"]
+
+    res = load_and_call(
+        "maya-mesh-ops/scripts/bevel_edges.py",
+        cmds,
+        "main",
+        object_name="pCube1",
+        edge_indices=[0, 1],
+        fraction=0.25,
+        segments=2,
+    )
+    assert res["success"] is True
+    assert res["context"]["bevel_node"] == "polyBevel1"
+    assert res["context"]["edge_count"] == 24
+    assert res["context"]["face_count"] == 14
+    cmds.polyBevel3.assert_called_once()
+
+    bad_frac = load_and_call(
+        "maya-mesh-ops/scripts/bevel_edges.py",
+        cmds,
+        "main",
+        object_name="pCube1",
+        edge_indices=[0],
+        fraction=0.0,
+    )
+    assert bad_frac["success"] is False
+
+    bad_seg = load_and_call(
+        "maya-mesh-ops/scripts/bevel_edges.py",
+        cmds,
+        "main",
+        object_name="pCube1",
+        edge_indices=[0],
+        segments=99,
+    )
+    assert bad_seg["success"] is False
+
+
+def test_inset_happy_and_validation():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    cmds.polyEvaluate.side_effect = [6, 10]
+    cmds.polyExtrudeFacet.return_value = ["polyExtrudeFace2"]
+
+    res = load_and_call(
+        "maya-mesh-ops/scripts/inset.py",
+        cmds,
+        "main",
+        object_name="pCube1",
+        face_indices=[1],
+        offset=0.15,
+    )
+    assert res["success"] is True
+    assert res["context"]["inset_node"] == "polyExtrudeFace2"
+    assert res["context"]["offset"] == 0.15
+
+    bad_offset = load_and_call(
+        "maya-mesh-ops/scripts/inset.py",
+        cmds,
+        "main",
+        object_name="pCube1",
+        face_indices=[0],
+        offset=0.0,
+    )
+    assert bad_offset["success"] is False
+
+
+def test_boolean_op_happy_and_validation():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    cmds.polyCBoolOp.return_value = ["pCube1_bool", "polyCBoolOp1"]
+
+    res = load_and_call(
+        "maya-mesh-ops/scripts/boolean_op.py",
+        cmds,
+        "main",
+        target="pCube1",
+        cutter="pCylinder1",
+        operation="difference",
+        name="pCube1_bool",
+    )
+    assert res["success"] is True
+    assert res["context"]["object_name"] == "pCube1_bool"
+    assert res["context"]["operation"] == "difference"
+    cmds.polyCBoolOp.assert_called_once_with(
+        "pCube1",
+        "pCylinder1",
+        op=2,
+        classification=2,
+        constructionHistory=False,
+        name="pCube1_bool",
+    )
+
+    same = load_and_call(
+        "maya-mesh-ops/scripts/boolean_op.py",
+        cmds,
+        "main",
+        target="pCube1",
+        cutter="pCube1",
+        operation="union",
+    )
+    assert same["success"] is False
+
+    bad_op = load_and_call(
+        "maya-mesh-ops/scripts/boolean_op.py",
+        cmds,
+        "main",
+        target="pCube1",
+        cutter="pCylinder1",
+        operation="xor",
+    )
+    assert bad_op["success"] is False
+
+
+def test_add_edge_loop_happy_and_validation():
+    cmds = MagicMock()
+    cmds.objExists.return_value = True
+    cmds.polyEvaluate.side_effect = [12, 20, 10]
+    cmds.polySplitRing.return_value = ["polySplitRing1"]
+
+    res = load_and_call(
+        "maya-mesh-ops/scripts/add_edge_loop.py",
+        cmds,
+        "main",
+        object_name="pCube1",
+        edge_index=3,
+        weight=0.5,
+    )
+    assert res["success"] is True
+    assert res["context"]["split_node"] == "polySplitRing1"
+    assert res["context"]["edge_count"] == 20
+    assert res["context"]["face_count"] == 10
+
+    bad_weight = load_and_call(
+        "maya-mesh-ops/scripts/add_edge_loop.py",
+        cmds,
+        "main",
+        object_name="pCube1",
+        edge_index=0,
+        weight=1.0,
+    )
+    assert bad_weight["success"] is False
+
+    cmds.polyEvaluate.side_effect = [12]
+    oob = load_and_call(
+        "maya-mesh-ops/scripts/add_edge_loop.py",
+        cmds,
+        "main",
+        object_name="pCube1",
+        edge_index=12,
+        weight=0.5,
+    )
+    assert oob["success"] is False

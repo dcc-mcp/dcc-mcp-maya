@@ -1,4 +1,26 @@
 tools:
+- name: add_edge_loop
+  execution: sync
+  affinity: main
+  group: modeling
+  description: Insert an edge loop along a polygon edge ring using polySplitRing.
+  input_schema:
+    type: object
+    properties:
+      object_name:
+        type: string
+      edge_index:
+        type: integer
+        minimum: 0
+      weight:
+        type: number
+        default: 0.5
+        exclusiveMinimum: 0.0
+        exclusiveMaximum: 1.0
+    required:
+    - object_name
+    - edge_index
+    additionalProperties: false
 - name: apply_subdivision
   execution: sync
   affinity: main
@@ -502,3 +524,140 @@ tools:
         type: string
     required:
     - object_name
+- name: bevel_edges
+  execution: sync
+  affinity: main
+  group: modeling
+  description: Bevel specified polygon edges on a Maya mesh.
+  input_schema:
+    type: object
+    properties:
+      object_name:
+        type: string
+      edge_indices:
+        type: array
+        items:
+          type: integer
+          minimum: 0
+        minItems: 1
+        maxItems: 4096
+      fraction:
+        type: number
+        default: 0.2
+        exclusiveMinimum: 0.0
+        maximum: 1.0
+      segments:
+        type: integer
+        default: 1
+        minimum: 1
+        maximum: 32
+      depth:
+        type: number
+        default: 1.0
+      chamfer:
+        type: boolean
+        default: true
+    required:
+    - object_name
+    - edge_indices
+    additionalProperties: false
+- name: boolean_op
+  execution: sync
+  affinity: main
+  group: modeling
+  description: Perform a typed polygon boolean operation (union, difference, intersection).
+  input_schema:
+    type: object
+    properties:
+      target:
+        type: string
+      cutter:
+        type: string
+      operation:
+        type: string
+        enum:
+        - union
+        - difference
+        - intersection
+        default: difference
+      name:
+        type: string
+      classification:
+        type: integer
+        enum:
+        - 1
+        - 2
+        default: 2
+    required:
+    - target
+    - cutter
+    additionalProperties: false
+- name: extrude_faces
+  execution: sync
+  affinity: main
+  group: modeling
+  description: Extrude specified polygon faces on a Maya mesh.
+  input_schema:
+    type: object
+    properties:
+      object_name:
+        type: string
+      face_indices:
+        type: array
+        items:
+          type: integer
+          minimum: 0
+        minItems: 1
+        maxItems: 4096
+      thickness:
+        type: number
+        default: 0.0
+      offset:
+        type: number
+        default: 0.0
+      local_translate_z:
+        type: number
+        default: 0.0
+      divisions:
+        type: integer
+        default: 1
+        minimum: 1
+        maximum: 32
+      keep_faces_together:
+        type: boolean
+        default: true
+    required:
+    - object_name
+    - face_indices
+    additionalProperties: false
+- name: inset
+  execution: sync
+  affinity: main
+  group: modeling
+  description: Inset specified polygon faces on a Maya mesh using polyExtrudeFacet.
+  input_schema:
+    type: object
+    properties:
+      object_name:
+        type: string
+      face_indices:
+        type: array
+        items:
+          type: integer
+          minimum: 0
+        minItems: 1
+        maxItems: 4096
+      offset:
+        type: number
+        default: 0.1
+        exclusiveMinimum: 0.0
+      thickness:
+        type: number
+        default: 0.0
+      keep_faces_together:
+        type: boolean
+        default: true
+    required:
+    - object_name
+    - face_indices
+    additionalProperties: false

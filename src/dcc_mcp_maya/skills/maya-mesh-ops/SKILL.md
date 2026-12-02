@@ -1,9 +1,10 @@
 ---
 name: maya-mesh-ops
 description: |-
-  Authoring stage — typed polygon construction and editing: loft, lathe,
-  instance arrays, pivots, mirror, combine, separate, and cleanup. Use for
-  creating or modifying polygon topology from explicit scene inputs.
+  Authoring stage — typed polygon construction and editing: extrude faces, bevel
+  edges, inset faces, boolean ops, edge loops, loft, lathe, instance arrays,
+  pivots, mirror, combine, separate, and cleanup. Use for creating or modifying
+  polygon topology from explicit scene inputs.
   Not for primitive creation (use maya-primitives), construction-history or
   DG inspection (use maya-node-graph), UV layout (maya-uv-ops), or material
   assignment (maya-materials).
