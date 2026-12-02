@@ -6,11 +6,11 @@
 ## Agent Control Path
 
 AI agent runtimes default to the shared gateway through the
-`dcc-mcp` skill and `dccmcp` REST commands:
+`dcc-mcp` skill and `dccmcp` REST commands (`dcc-mcp-cli` remains a compatibility alias):
 
 ```bash
 dccmcp search --query "<task>" --dcc-type maya
-dccmcp describe <tool-slug>
+# Follow the returned next_step before calling the selected tool.
 dccmcp call <tool-slug> --json '{"key":"value"}'
 ```
 
@@ -36,7 +36,7 @@ a running server.
 
 ## 30-Second Summary
 
-`dcc-mcp-maya` embeds a standards-compliant MCP Streamable HTTP server directly inside Autodesk Maya. It exposes 212 Maya operations as MCP tools that any AI agent (Claude, Cursor, Gemini, etc.) can call over HTTP — no external gateway, no subprocess bridge.
+`dcc-mcp-maya` exposes Maya tools over MCP Streamable HTTP. Its default sidecar isolates the server from the Maya UI thread and dispatches host API work through Maya-safe bridges; direct in-process mode remains available.
 
 **Current version:** 0.9.46 <!-- x-release-please-version -->
 **Core dependency:** `dcc-mcp-core>=0.22.2,<0.23.0`
