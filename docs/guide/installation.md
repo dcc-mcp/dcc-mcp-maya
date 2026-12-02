@@ -4,7 +4,7 @@
 
 - **Maya**: 2020+ (tested with Maya 2022 through 2026 module packages)
 - **Python**: 3.7 – 3.12 (embedded in Maya)
-- **dcc-mcp-core**: `dcc-mcp-core>=0.20.54,<0.21.0` (auto-installed as a dependency)
+- **dcc-mcp-core**: `dcc-mcp-core>=0.22.2,<0.23.0` (auto-installed as a dependency)
 - **dcc-mcp-server**: ≥ 0.18.21 (auto-installed as dependency for the default sidecar gateway)
 
 ## Method 1 — pip into mayapy
@@ -234,7 +234,7 @@ print(handle.mcp_url())  # exact OS-assigned direct URL
 
 When using direct mode, configure the MCP host with the URL returned by
 `handle.mcp_url()`. In plugin mode, use the stable gateway URL
-`http://127.0.0.1:9765/mcp`; `dcc-mcp-cli list` reports every registered
+`http://127.0.0.1:9765/mcp`; `dccmcp list` reports every registered
 instance and its exact bound URL.
 
 ## Multiple Maya Versions

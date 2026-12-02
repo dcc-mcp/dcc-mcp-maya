@@ -17,7 +17,7 @@ mayapy maya_bootstrap.py
 ```
 
 By default the OS assigns a free instance port. Copy the URL printed by the
-bootstrap (or run `dcc-mcp-cli list`), for example:
+bootstrap (or run `dccmcp list`), for example:
 
 ```text
 http://127.0.0.1:<assigned-port>/mcp
@@ -264,7 +264,7 @@ The repo includes a complete example skill at
 
 | Symptom | Fix |
 |---|---|
-| MCP host cannot connect | Confirm `mayapy` is running, then refresh the direct URL with `dcc-mcp-cli list`. |
+| MCP host cannot connect | Confirm `mayapy` is running, then refresh the direct URL with `dccmcp list`. |
 | Tool needs viewport or modelPanel | Use GUI plugin mode; headless Maya has no interactive viewport. |
 | Custom skill not found | Set `DCC_MCP_MAYA_SKILL_PATHS` to the parent directory of the skill package, then restart the standalone service. |
 | Concurrent calls corrupt scene state | Route all Maya-touching tools through `affinity: main`; `MayaStandaloneDispatcher` serializes them. |

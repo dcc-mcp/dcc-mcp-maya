@@ -127,7 +127,7 @@ main loop. Headless Maya still requires scene commands on its initialization
 thread; blocking that thread prevents HTTP scene requests from completing.
 
 Agents normally use the stable gateway on `http://127.0.0.1:9765/mcp`.
-Run `dcc-mcp-cli list` when the exact direct URL is required.
+Run `dccmcp list` when the exact direct URL is required.
 
 ## Next Steps
 

@@ -12,7 +12,7 @@ and they do **not** always agree:
   i.e. the code that is actually running.
 * the startup log line and the MCP ``initialize`` response — both derive
   from :data:`dcc_mcp_maya.__version__` (``server.DEFAULT_SERVER_VERSION``),
-  which is also the value ``dcc-mcp-cli`` reports for the instance.
+  which is also the value ``dccmcp`` (formerly ``dcc-mcp-cli``) reports for the instance.
 
 When a stale distribution (a wheel or editable install that was never
 upgraded) sits next to a newer module on ``sys.path`` the first two answers

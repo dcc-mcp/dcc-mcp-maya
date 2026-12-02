@@ -74,12 +74,13 @@ FALLBACK_REPORT_SCHEMA_VERSION = 1
 
 DCC_TYPE = "maya"
 COMMAND = "dcc-mcp-maya"
-MIN_CORE_VERSION = "0.20.54"
-# Pinned to the 0.20.x series rather than the next major: ``<1.0.0`` admitted any future Core
+MIN_CORE_VERSION = "0.22.2"
+# Pinned to the 0.22.x series rather than the next major: ``<1.0.0`` admitted any future Core
 # minor, so a Core minor could silently break the Install SOP contract (0.20.34 changed the
-# Install SOP schema version). This adapter declares one canonical Core range across PyPI
-# metadata, docs, and the runtime requirement, so the bound is tightened here too.
-MAX_CORE_VERSION = "0.21.0"
+# Install SOP schema version, and 0.22.2 retired the legacy CLI wrapper in favor of standalone
+# ``dccmcp``). This adapter declares one canonical Core range across PyPI metadata, docs, and
+# the runtime requirement, so the bound is tightened here too.
+MAX_CORE_VERSION = "0.23.0"
 CORE_VERSION_REQUIREMENT = "dcc-mcp-core>=%s,<%s" % (MIN_CORE_VERSION, MAX_CORE_VERSION)
 MIN_MAYA_VERSION = 2020
 MAX_MAYA_VERSION = 2027
@@ -1648,20 +1649,41 @@ def _verify(ctx, environ, timeout_secs):
         probe_timeout_secs=min(3.0, max(0.1, float(timeout_secs))),
     )
     if not readiness.get("success"):
+        steps = list(_readiness_next_steps(ctx))
+        migration_step = _detect_cli_migration_step()
+        if migration_step is not None:
+            steps.append(migration_step)
         return {
             "directly_usable": False,
             "failure_stage": "readiness",
             "failure_reason": "sidecar_unavailable",
             "readiness_status": readiness.get("status"),
             "probe_tool": "maya_scene__get_session_info",
-        }, _readiness_next_steps(ctx)
+        }, steps
+    migration_step = _detect_cli_migration_step()
     return {
         "directly_usable": True,
         "failure_stage": None,
         "failure_reason": None,
         "probe_tool": "maya_scene__get_session_info",
         "instance_id": readiness.get("instance_id") or readiness.get("entry", {}).get("instance_id"),
-    }, []
+    }, ([migration_step] if migration_step is not None else [])
+
+
+def _detect_cli_migration_step():
+    """Guide users still on legacy ``dcc-mcp-cli`` toward standalone ``dccmcp``."""
+    if shutil.which("dccmcp") is None and shutil.which("dcc-mcp-cli") is not None:
+        return {
+            "id": "migrate_legacy_dcc_mcp_cli",
+            "description": "Upgrade from legacy dcc-mcp-cli to the standalone dccmcp CLI.",
+            "command": ["dcc-mcp-cli", "update", "check"],
+            "why": (
+                "dcc-mcp-core 0.21+ split the CLI into standalone 'dccmcp' and 0.22.2 "
+                "retired the legacy 'dcc-mcp-cli' wrapper; install/use 'dccmcp' with "
+                "dcc-mcp-maya >=0.22.2."
+            ),
+        }
+    return None
 
 
 def _execute_install(ctx, environ, timeout_secs, command="install"):

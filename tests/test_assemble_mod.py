@@ -549,7 +549,7 @@ class TestGenerateModuleInfo:
         assert info["adapter_version"] == "0.2.2"
         assert info["embedded_core_version"] == "0.19.4"
         assert info["bundled_server_version"] == "0.18.21"
-        assert info["min_core_version"] == "0.20.54"
+        assert info["min_core_version"] == "0.22.2"
         assert info["max_core_version_exclusive"] == MAX_CORE_VERSION
         assert info["has_python37"] is True
         assert info["supported_maya_versions"] == ["2022", "2023", "2024", "2025", "2026"]
@@ -614,10 +614,10 @@ class TestPackagingInstallers:
         assert 'del /q "%LEGACY_MOD_FILE%"' in installer
 
 
-def _setup_project(tmp_path: Path, core_version: str = "0.15.0") -> Path:
+def _setup_project(tmp_path: Path, core_version: str = "0.15.0", core_upper: str = "0.21.0") -> Path:
     project = tmp_path / "project"
     project.mkdir()
-    _make_fake_pyproject(project, core_version)
+    _make_fake_pyproject(project, core_version, core_upper)
 
     plugin_dir = project / "maya" / "plugin"
     plugin_dir.mkdir(parents=True)
@@ -1185,7 +1185,7 @@ class TestMain:
     def test_both_release_zips_preserve_core_provenance_and_validate(self, tmp_path):
         from dcc_mcp_maya import install
 
-        project = _setup_project(tmp_path, install.MIN_CORE_VERSION)
+        project = _setup_project(tmp_path, install.MIN_CORE_VERSION, install.MAX_CORE_VERSION)
         output = tmp_path / "output"
 
         def recorded_download(version, _platform, dest):
