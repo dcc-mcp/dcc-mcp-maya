@@ -55,14 +55,16 @@ Re-run the generator after changing the catalog.
 
 ## Agent workflow
 
-AI agents should use the shared gateway through `dccmcp`; IDE users may
-continue to use the MCP endpoint. Prefer typed skills and tools over raw scripts.
+AI agents can use `dccmcp` for discovery and calls; the default local
+profile may call an instance directly, while gateway routing is available.
+IDE users may use the MCP endpoint. Prefer typed skills and tools over raw scripts.
 
 ### Install or update the CLI
 
 `dccmcp` is the preferred control path for shell-capable agents.
-The `dcc-mcp-cli` executable remains a compatibility alias. If
-it is missing, ask the user before installing the latest official release:
+The `dcc-mcp-cli` executable remains a compatibility alias. If `dccmcp` is
+missing, even when an older `dcc-mcp-cli` exists, ask the user before
+installing the latest official release:
 
 ```bash
 # Linux/macOS
@@ -93,8 +95,10 @@ dccmcp call <tool-slug> --json '{"key":"value"}'
 
 `dcc-types` reports release-catalog support; `list` reports live sessions. If a
 search returns a `next_step`, follow it to load a skill, describe the tool, or call it as directed. For post-task improvement,
-attach a stable session id with `--meta-json`, query `dccmcp stats --range 24h --session-id <task-id>`, then pass the bounded evidence to the
-`review_skill_improvement` prompt from `dcc-mcp-skills-creator`.
+route task calls with `--require-gateway --agent-session-id <task-id>`, then
+query `dccmcp stats --range 24h --session-id <task-id>`. Direct local MCP
+calls are not included in gateway statistics. Pass the bounded evidence to
+the `review_skill_improvement` prompt from `dcc-mcp-skills-creator`.
 
 
 Bring Autodesk Maya to MCP-native AI agents.
