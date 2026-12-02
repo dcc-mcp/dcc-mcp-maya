@@ -42,10 +42,10 @@ texture bindings. Lives next to
 | Bind Designer-authored base-color / roughness / normal maps | **maya-material-library** |
 | Reload regenerated maps or move them between roots | **maya-material-library** |
 
-`assign_texture` is the typed degraded path when an external Painter workflow
-is unavailable (and mirrors the cross-DCC `material-library` naming precedent;
-`maya-materials__assign_texture` remains available for Lambert/Blinn or general
-slot aliases). It supports bounded local files and
+`assign_arnold_texture` binds typed maps to Arnold `aiStandardSurface`. The
+original `maya_material_library__assign_texture` is a deprecated compatibility
+alias for the same action. Use `maya_materials__assign_texture` for general
+material binding, including Lambert/Blinn. The Arnold action supports local files and
 up to 256 `<UDIM>` tiles, rejects occupied material slots, applies `sRGB` to
 base color and `Raw` to data maps, and verifies the native Maya graph. Each
 call binds one explicit slot so failures remain attributable and recoverable.
@@ -69,6 +69,6 @@ that a rendered frame is visually correct.
 - `load_material` — Recreate a material from a JSON preset and assign it optionally
 - `list_material_presets` — List all preset files in a material library directory
 - `delete_material_preset` — Remove a material preset file from the library
-- `assign_texture` — Bind one base-color, roughness, or normal map to `aiStandardSurface` with color-space, UDIM, graph, and path readback
+- `assign_arnold_texture` — Bind one base-color, roughness, or normal map to `aiStandardSurface` with color-space, UDIM, graph, and path readback
 - `reload_textures` — Reissue up to 64 explicit file-node paths and return bounded disk evidence
 - `repath_textures` — Transactionally move up to 64 texture paths between explicit roots
