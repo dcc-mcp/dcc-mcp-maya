@@ -152,7 +152,11 @@ def _check_array(
             if len(matches) != 1:
                 unresolved_names[str(name)] = "resolved to {} paths".format(len(matches))
                 continue
-            resolved_names.append(str(matches[0]))
+            path = str(matches[0])
+            if not path.startswith("|") or "." in path:
+                unresolved_names[str(name)] = "resolved to a component, attribute, or non-DAG node"
+                continue
+            resolved_names.append(path)
         if unresolved_names:
             return (
                 None,
