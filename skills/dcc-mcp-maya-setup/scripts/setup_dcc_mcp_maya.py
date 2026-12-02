@@ -103,35 +103,43 @@ def install_package(mayapy: Path, source: str, repo_root: Path, skip_install: bo
     )
 
     if source == "local":
-        run([str(mayapy), "-m", "pip", "install", "-e", ".[sidecar]"], cwd=repo_root)
+        run([str(mayapy), "-m", "pip", "install", "-e", "."], cwd=repo_root)
     elif source == "pypi":
-        run([str(mayapy), "-m", "pip", "install", "--upgrade", "dcc-mcp-maya[sidecar]"])
+        run([str(mayapy), "-m", "pip", "install", "--upgrade", "dcc-mcp-maya"])
     else:
         raise SystemExit("Unknown source: %s" % source)
 
 
-def verify_import(mayapy: Path) -> None:
-    code = (
-        """\
+def verify_import(mayapy: Path, source: str) -> None:
+    print("Verifying Maya adapter and Core imports in %s." % mayapy, flush=True)
+    code = """\
 import dcc_mcp_core
 import dcc_mcp_maya
 from dcc_mcp_maya._version_contract import InvalidVersion, Version
 from dcc_mcp_maya.install import CORE_VERSION_REQUIREMENT, _core_version_specifier
 
-assert CORE_VERSION_REQUIREMENT == %r
+expected_requirement = %r
+if expected_requirement is not None and CORE_VERSION_REQUIREMENT != expected_requirement:
+    raise SystemExit(
+        "Loaded Maya adapter %%s (%%s) requires %%s; this checkout expects %%s. "
+        "Install this checkout into the selected mayapy, or use --source pypi --skip-install to verify the release."
+        %% (dcc_mcp_maya.__version__, dcc_mcp_maya.__file__, CORE_VERSION_REQUIREMENT, expected_requirement)
+    )
 requirement = _core_version_specifier()
 try:
     core_version = Version(str(dcc_mcp_core.__version__))
 except InvalidVersion as exc:
     raise SystemExit("Invalid dcc-mcp-core version: %%s" %% exc)
 if core_version not in requirement:
-    raise SystemExit("Unsupported dcc-mcp-core %%s; required %%s" %% (core_version, requirement))
+    raise SystemExit(
+        "Maya adapter %%s requires %%s; selected mayapy loaded Core %%s (%%s). "
+        "Repair the Maya adapter environment, then rerun setup."
+        %% (dcc_mcp_maya.__version__, CORE_VERSION_REQUIREMENT, core_version, dcc_mcp_core.__file__)
+    )
 print("dcc-mcp-maya", dcc_mcp_maya.__version__)
 print("dcc-mcp-core", core_version)
-"""
-        % CORE_REQUIREMENT
-    )
-    run([str(mayapy), "-c", code])
+""" % (CORE_REQUIREMENT if source == "local" else None)
+    subprocess.check_call([str(mayapy), "-c", code])
 
 
 def write_json(path: Path, payload: dict) -> None:
@@ -197,7 +205,10 @@ def main(argv: list[str]) -> int:
     print("MCP URL: %s" % args.mcp_url)
 
     install_package(mayapy, args.source, repo_root, args.skip_install)
-    verify_import(mayapy)
+    try:
+        verify_import(mayapy, args.source)
+    except subprocess.CalledProcessError:
+        raise SystemExit("Could not verify the Maya adapter in %s." % mayapy) from None
     write_mcp_snippets(out_dir, args.server_name, args.mcp_url)
 
     print("")

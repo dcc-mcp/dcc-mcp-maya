@@ -50,6 +50,42 @@ There is also a runnable example at
 mayapy examples/standalone/run_maya_mcp.py
 ```
 
+## CLI compatibility on Windows with Maya 2025
+
+| Maya adapter | Core inside mayapy | Gateway server | CLI | Observed result |
+| --- | --- | --- | --- | --- |
+| [0.9.45 Windows module](https://github.com/dcc-mcp/dcc-mcp-maya/releases/tag/v0.9.45) | 0.20.52 | 0.20.53 | `dcc-mcp-cli` 0.20.53 and `dccmcp` 0.23.3 | Registry discovery, gateway search and read-only call passed. |
+| 0.9.45 Windows module | 0.20.52 | 0.22.2 | `dccmcp` 0.23.3 | Discovery and gateway call passed. Direct MCP initialization and read-only call also passed. |
+| [0.9.46 source](https://github.com/dcc-mcp/dcc-mcp-maya/tree/v0.9.46) | 0.22.2 | 0.22.2 | `dccmcp` 0.23.3 | Discovery, gateway and direct MCP checks passed. |
+
+The probes used `mayapy` with Python 3.11.4 and a fresh registry. The GUI and its
+Qt sidecar require their own checks. With the 0.9.45 module, `dccmcp 0.21.3`
+passed normal gateway calls but its direct `mcp initialize` reported a missing
+`listChanged` field. `dccmcp 0.23.3` passed that handshake.
+
+To reproduce, use a shell where `mayapy` imports the intended adapter and Core,
+and select loopback ports available for the test. Set the same registry directory
+for the Maya process and gateway. For a specific external gateway version, run
+its `dcc-mcp-server gateway --port 19765 --remote-port 0 --registry-dir "<registry-dir>"`
+before starting Maya.
+
+```powershell
+mayapy -c "import dcc_mcp_maya, dcc_mcp_core; print(dcc_mcp_maya.__version__, dcc_mcp_core.__version__)"
+mayapy -m dcc_mcp_maya --port 19766 --gateway-port 19765 --registry-dir "<registry-dir>"
+```
+
+In another shell, capture the exact tool slug returned by search for the intended
+Maya session. The read-only call should return `success: true` and Maya version
+`2025` without changing the scene.
+
+```powershell
+dccmcp --base-url http://127.0.0.1:19765 list
+dccmcp --base-url http://127.0.0.1:19765 search --query maya_scene__get_session_info --dcc-type maya
+dccmcp --base-url http://127.0.0.1:19765 describe "<tool-slug>"
+dccmcp --base-url http://127.0.0.1:19765 call "<tool-slug>" --transport rest
+dccmcp mcp initialize --url http://127.0.0.1:19766/mcp
+```
+
 ## Custom Bootstrap
 
 If you need full control, initialize Maya and attach the standalone dispatcher:

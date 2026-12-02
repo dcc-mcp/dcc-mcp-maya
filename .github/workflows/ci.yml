@@ -275,14 +275,14 @@ jobs:
       - name: Install package
         run: pip install -e ".[dev]"
 
-      - name: Install dcc-mcp-cli
+      - name: Install dccmcp
         run: |
           export DCC_MCP_INSTALL_DIR="$RUNNER_TEMP/dcc-mcp-bin"
           # Pin the smoke-test CLI to a published release.  The moving
           # ``latest`` alias can briefly exist without its platform manifest
-          # while the core release assets are being uploaded.
-          curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.sh \
-            | bash -s -- --version 0.23.2
+          # while the CLI release assets are being uploaded.
+          curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/v0.23.3/scripts/install-cli.sh \
+            | bash -s -- --version 0.23.3
           echo "$DCC_MCP_INSTALL_DIR" >> "$GITHUB_PATH"
 
       - name: Export tools/list snapshot
@@ -319,8 +319,8 @@ jobs:
       - name: Lint tools.yaml affinity (issue #84)
         run: python tools/lint_skill_affinity.py
 
-      - name: Lint skills with dcc-mcp-cli
-        run: dcc-mcp-cli lint src/dcc_mcp_maya/skills
+      - name: Lint skills with dccmcp
+        run: dccmcp lint src/dcc_mcp_maya/skills
 
       - name: Check EN/ZH documentation parity (issue #88)
         run: python tools/check_doc_parity.py
@@ -349,10 +349,12 @@ jobs:
           python tools/check_docs_drift.py --tools-list "$RUNNER_TEMP/tools-list.json"
 
   cli-smoke:
-    name: dcc-mcp-cli Service Smoke
+    name: dccmcp Service Smoke
     runs-on: ubuntu-latest
     env:
       DCC_MCP_ALLOW_AMBIENT_PYTHON: "1"
+      DCC_MCP_CLI_NO_AUTO_GATEWAY: "true"
+      DCC_MCP_CLI_NO_UPDATE_MAINTENANCE: "true"
       DCC_MCP_DISABLE_FILE_LOGGING: "1"
       DCC_MCP_GATEWAY_PORT: "18765"
       DCC_MCP_MAYA_SIDECAR: "0"
@@ -370,14 +372,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
-      - name: Install dcc-mcp-cli
+      - name: Install dccmcp
         run: |
           export DCC_MCP_INSTALL_DIR="$RUNNER_TEMP/dcc-mcp-bin"
           # Pin the smoke-test CLI to a published release.  The moving
           # ``latest`` alias can briefly exist without its platform manifest
-          # while the core release assets are being uploaded.
-          curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.sh \
-            | bash -s -- --version 0.23.2
+          # while the CLI release assets are being uploaded.
+          curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/v0.23.3/scripts/install-cli.sh \
+            | bash -s -- --version 0.23.3
           echo "$DCC_MCP_INSTALL_DIR" >> "$GITHUB_PATH"
 
       - name: Start Maya adapter service
@@ -396,7 +398,7 @@ jobs:
           PY
           echo "$!" > "$RUNNER_TEMP/maya-cli-smoke.pid"
 
-      - name: Probe service with dcc-mcp-cli
+      - name: Probe service with dccmcp
         run: |
           set -o pipefail
 
@@ -408,17 +410,19 @@ jobs:
           trap cleanup EXIT
 
           for _ in $(seq 1 30); do
-            if dcc-mcp-cli health; then
+            if dccmcp health; then
               break
             fi
             sleep 1
           done
 
-          dcc-mcp-cli health
+          dccmcp health
+          dccmcp --output json mcp initialize --url http://127.0.0.1:18766/mcp \
+            | jq -e '.serverInfo.name == "maya-mcp"'
 
           TOOL_SLUG=""
           for _ in $(seq 1 30); do
-            if ! dcc-mcp-cli search --query scene --limit 10 | tee "$RUNNER_TEMP/dcc-mcp-cli-search.json"; then
+            if ! dccmcp search --query scene --limit 10 | tee "$RUNNER_TEMP/dccmcp-search.json"; then
               sleep 1
               continue
             fi
@@ -427,7 +431,7 @@ jobs:
           import os
 
           preferred = "maya_scene__get_session_info"
-          path = os.path.join(os.environ["RUNNER_TEMP"], "dcc-mcp-cli-search.json")
+          path = os.path.join(os.environ["RUNNER_TEMP"], "dccmcp-search.json")
           try:
               payload = json.load(open(path, encoding="utf-8"))
           except Exception:
@@ -455,7 +459,7 @@ jobs:
           import json
           import os
 
-          path = os.path.join(os.environ["RUNNER_TEMP"], "dcc-mcp-cli-search.json")
+          path = os.path.join(os.environ["RUNNER_TEMP"], "dccmcp-search.json")
           payload = json.load(open(path, encoding="utf-8"))
           hits = payload.get("hits", []) or payload.get("tools", [])
           slugs = []
@@ -464,11 +468,11 @@ jobs:
               if slug:
                   slugs.append(slug)
           if not slugs:
-              raise SystemExit(f"dcc-mcp-cli search returned no describable slug: {payload!r}")
+              raise SystemExit(f"dccmcp search returned no describable slug: {payload!r}")
           PY
 
           echo "Resolved tool slug: $TOOL_SLUG"
-          dcc-mcp-cli describe "$TOOL_SLUG"
+          dccmcp describe "$TOOL_SLUG"
 
       - name: Dump service log on failure
         if: failure()

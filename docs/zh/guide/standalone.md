@@ -49,6 +49,39 @@ MCP host 配置这个 direct URL：
 mayapy examples/standalone/run_maya_mcp.py
 ```
 
+## Windows Maya 2025 的 CLI 兼容性
+
+| Maya 适配器 | mayapy 内嵌 Core | 网关 Server | CLI | 实测结果 |
+| --- | --- | --- | --- | --- |
+| [0.9.45 Windows 模块](https://github.com/dcc-mcp/dcc-mcp-maya/releases/tag/v0.9.45) | 0.20.52 | 0.20.53 | `dcc-mcp-cli` 0.20.53 和 `dccmcp` 0.23.3 | 实例发现、网关搜索和只读调用通过。 |
+| 0.9.45 Windows 模块 | 0.20.52 | 0.22.2 | `dccmcp` 0.23.3 | 实例发现和网关调用通过，直连 MCP 初始化和只读调用也通过。 |
+| [0.9.46 源码](https://github.com/dcc-mcp/dcc-mcp-maya/tree/v0.9.46) | 0.22.2 | 0.22.2 | `dccmcp` 0.23.3 | 实例发现、网关和直连 MCP 检查通过。 |
+
+测试使用 Python 3.11.4 的 `mayapy` 和独立注册目录。GUI 和 Qt sidecar 需要单独验证。
+连接 0.9.45 模块时，`dccmcp 0.21.3` 的常规网关调用通过，但直连
+`mcp initialize` 会报缺少 `listChanged`。`dccmcp 0.23.3` 通过了该握手。
+
+复现时，在能导入目标适配器和 Core 的 shell 中使用空闲的回环端口。Maya 和网关
+使用同一个注册目录。如需指定外部网关版本，先运行对应版本的
+`dcc-mcp-server gateway --port 19765 --remote-port 0 --registry-dir "<registry-dir>"`，
+再启动 Maya。
+
+```powershell
+mayapy -c "import dcc_mcp_maya, dcc_mcp_core; print(dcc_mcp_maya.__version__, dcc_mcp_core.__version__)"
+mayapy -m dcc_mcp_maya --port 19766 --gateway-port 19765 --registry-dir "<registry-dir>"
+```
+
+在另一个 shell 中执行以下命令。使用搜索结果中目标 Maya 会话对应的完整工具 slug。
+只读调用应返回 `success: true` 和 Maya 版本 `2025`，场景无需改动。
+
+```powershell
+dccmcp --base-url http://127.0.0.1:19765 list
+dccmcp --base-url http://127.0.0.1:19765 search --query maya_scene__get_session_info --dcc-type maya
+dccmcp --base-url http://127.0.0.1:19765 describe "<tool-slug>"
+dccmcp --base-url http://127.0.0.1:19765 call "<tool-slug>" --transport rest
+dccmcp mcp initialize --url http://127.0.0.1:19766/mcp
+```
+
 ## 自定义 Bootstrap
 
 如果你需要完全控制启动逻辑，初始化 Maya 后挂上 standalone dispatcher：
