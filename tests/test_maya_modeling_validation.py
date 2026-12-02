@@ -571,9 +571,7 @@ def test_verify_modeling_operation_keeps_unreadable_history_nodes_explicit():
     )
 
     assert result["context"]["status"] == "unknown", result
-    assert result["context"]["evidence"]["unreadable_nodes"] == [
-        {"node": "unreadable", "error": "type locked"}
-    ]
+    assert result["context"]["evidence"]["unreadable_nodes"] == [{"node": "unreadable", "error": "type locked"}]
     assert "incomplete" in result["context"]["actionable_error"]
 
 
@@ -599,9 +597,7 @@ def test_verify_modeling_operation_allows_a_fully_matching_history_node():
     )
 
     assert result["context"]["status"] == "pass", result
-    assert result["context"]["evidence"]["unreadable_nodes"] == [
-        {"node": "unreadable", "error": "type locked"}
-    ]
+    assert result["context"]["evidence"]["unreadable_nodes"] == [{"node": "unreadable", "error": "type locked"}]
 
 
 def test_verify_modeling_operation_explains_missing_native_history_node():

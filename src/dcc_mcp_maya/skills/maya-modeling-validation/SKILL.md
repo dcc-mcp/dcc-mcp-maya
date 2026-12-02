@@ -5,7 +5,7 @@ description: >-
   for cross-DCC acceptance. Use after typed mesh, pivot, cleanup, or UV edits
   and before export or reference review.
 license: MIT
-compatibility: "dcc-mcp-maya 0.9+, Maya 2022+, dcc-mcp-core 0.20.0+"
+compatibility: "dcc-mcp-maya 0.9+, Maya 2022+, dcc-mcp-core 0.20.54+"
 allowed-tools: Bash Read
 metadata:
   dcc-mcp:

@@ -242,9 +242,9 @@ def test_single_segment_pep440_core_version_claim_is_rejected() -> None:
 def test_readme_core_badge_uses_the_canonical_complete_upper_bound() -> None:
     content = unquote((ROOT / "README.md").read_text(encoding="utf-8"))
 
-    assert "dcc--mcp--core->=0.20.0,<0.21.0-blue" in content
-    assert "dcc--mcp--core->=0.20.0,<1.0.0-blue" not in content
-    assert "dcc--mcp--core->=0.20.0,<1.0-blue" not in content
+    assert "dcc--mcp--core->=0.20.54,<0.21.0-blue" in content
+    assert "dcc--mcp--core->=0.20.54,<1.0.0-blue" not in content
+    assert "dcc--mcp--core->=0.20.54,<1.0-blue" not in content
 
 
 def test_installer_core_dependency_contract_matches_package_metadata() -> None:
@@ -254,7 +254,7 @@ def test_installer_core_dependency_contract_matches_package_metadata() -> None:
 
     assert install.CORE_VERSION_REQUIREMENT == _core_dependency()
     expected = Requirement(_core_dependency()).specifier
-    for value in ("0.20.0", "0.20.0+local", "0.20.1", "0.20.1rc1", "0.21.0", "1!0.20.0"):
+    for value in ("0.20.53", "0.20.54", "0.20.54+local", "0.20.55", "0.20.54rc1", "0.21.0", "1!0.20.54"):
         assert (value in install._core_version_specifier()) == expected.contains(value, prereleases=False)
 
 

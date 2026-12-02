@@ -217,7 +217,7 @@ def resolve_port(port: Optional[int] = None, *, default: int = DEFAULT_PORT) -> 
        Removal condition — all three must hold: the Python 3.7 support
        commitment is lifted, the ``dcc-mcp-core`` floor in
        ``pyproject.toml`` can be raised above 0.20.0, and no shipped Maya
-       environment still resolves an older core.  The floor is now 0.20.0,
+       environment still resolves an older core.  The floor is now 0.20.54,
        but raising it does not remove the shim by itself: a Maya site can
        still resolve an older Core (an internal index, a pinned
        environment, or a Core whose py37 wheel is unavailable), and those
