@@ -53,10 +53,10 @@ The script:
 
 1. Finds `mayapy` from `--mayapy`, `MAYAPY`, `DCC_MCP_MAYA_MAYAPY`, `PATH`,
    or common Autodesk install locations.
-2. Installs this checkout into Maya with the sidecar extra:
-   `mayapy -m pip install -e ".[sidecar]"`.
-3. Verifies adapter imports and requires the installed Core version to satisfy
-   `dcc-mcp-core>=0.22.2,<0.23.0`.
+2. Installs this checkout into Maya with `mayapy -m pip install -e .`.
+3. Verifies adapter imports and checks Core against the loaded adapter's declared
+   range. Local setup also checks that the range matches this checkout
+   (`dcc-mcp-core>=0.22.2,<0.23.0`).
 4. Writes reusable MCP JSON snippets under `.dcc-mcp/agent-setup/`.
 
 Use PyPI instead of the local checkout when setting up an end-user machine:
@@ -64,6 +64,9 @@ Use PyPI instead of the local checkout when setting up an end-user machine:
 ```bash
 python skills/dcc-mcp-maya-setup/scripts/setup_dcc_mcp_maya.py --source pypi
 ```
+
+Add `--skip-install` to verify an already installed release and generate MCP
+snippets without running pip.
 
 If discovery fails, ask the user for the full `mayapy` path and re-run:
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import importlib.util
+import subprocess
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -46,6 +47,7 @@ def test_install_package_selects_one_pip_requirement_for_python_310(monkeypatch,
     setup_dcc_mcp_maya.install_package(Path("mayapy"), "pypi", tmp_path, skip_install=False)
 
     assert commands[1][5:] == ["pip"]
+    assert commands[2][4:] == ["--upgrade", "dcc-mcp-maya"]
 
 
 def test_install_package_keeps_python_37_compatible_pip(monkeypatch, tmp_path):
@@ -92,16 +94,16 @@ def test_verify_import_enforces_canonical_core_requirement(monkeypatch, core_ver
     )
     core_version = core_version.format(floor=floor)
     commands = []
-    monkeypatch.setattr(setup_dcc_mcp_maya, "run", lambda command, cwd=None: commands.append(command))
+    monkeypatch.setattr(setup_dcc_mcp_maya.subprocess, "check_call", commands.append)
 
-    setup_dcc_mcp_maya.verify_import(Path("mayapy"))
+    setup_dcc_mcp_maya.verify_import(Path("mayapy"), "local")
 
     # Import real runtime helpers before replacing only the observed versions.
     from dcc_mcp_maya import install
 
     assert callable(install._core_version_specifier)
     monkeypatch.setitem(sys.modules, "dcc_mcp_maya", SimpleNamespace(__version__="0.9.25"))
-    monkeypatch.setitem(sys.modules, "dcc_mcp_core", SimpleNamespace(__version__=core_version))
+    monkeypatch.setitem(sys.modules, "dcc_mcp_core", SimpleNamespace(__version__=core_version, __file__="test-core.py"))
     original_import = builtins.__import__
 
     def without_packaging(name, *args, **kwargs):
@@ -113,6 +115,29 @@ def test_verify_import_enforces_canonical_core_requirement(monkeypatch, core_ver
         exec(commands[0][2], {})
     else:
         with pytest.raises((SystemExit, ValueError)):
+            exec(commands[0][2], {})
+
+
+@pytest.mark.parametrize("source", ("local", "pypi"))
+def test_verify_import_uses_released_adapter_contract_for_pypi(monkeypatch, source):
+    from dcc_mcp_maya import install
+
+    commands = []
+    monkeypatch.setattr(setup_dcc_mcp_maya.subprocess, "check_call", commands.append)
+    setup_dcc_mcp_maya.verify_import(Path("mayapy"), source)
+
+    monkeypatch.setattr(install, "MIN_CORE_VERSION", "0.20.0")
+    monkeypatch.setattr(install, "MAX_CORE_VERSION", "0.21.0")
+    monkeypatch.setattr(install, "CORE_VERSION_REQUIREMENT", "dcc-mcp-core>=0.20.0,<0.21.0")
+    monkeypatch.setitem(sys.modules, "dcc_mcp_maya", SimpleNamespace(__version__="0.9.45", __file__="test-maya.py"))
+    monkeypatch.setitem(sys.modules, "dcc_mcp_core", SimpleNamespace(__version__="0.20.52", __file__="test-core.py"))
+    if source == "local":
+        with pytest.raises(SystemExit, match=r"test-maya\.py.*this checkout expects.*--source pypi"):
+            exec(commands[0][2], {})
+    else:
+        exec(commands[0][2], {})
+        sys.modules["dcc_mcp_core"].__version__ = "0.22.2"
+        with pytest.raises(SystemExit, match=r"loaded Core 0\.22\.2 \(test-core\.py\)"):
             exec(commands[0][2], {})
 
 
@@ -133,15 +158,15 @@ def test_skip_install_core_failure_stops_before_writing_snippets(monkeypatch, tm
     monkeypatch.setattr(setup_dcc_mcp_maya, "find_repo_root", lambda: tmp_path)
     monkeypatch.setattr(setup_dcc_mcp_maya, "resolve_mayapy", lambda _explicit: mayapy)
     monkeypatch.setattr(setup_dcc_mcp_maya, "install_package", lambda *_args: None)
-    monkeypatch.setattr(
-        setup_dcc_mcp_maya,
-        "verify_import",
-        lambda _mayapy: (_ for _ in ()).throw(SystemExit("unsupported Core")),
-    )
+
+    def fail_verification(_mayapy, _source):
+        raise subprocess.CalledProcessError(1, ["mayapy", "-c", "probe"])
+
+    monkeypatch.setattr(setup_dcc_mcp_maya, "verify_import", fail_verification)
     writes = []
     monkeypatch.setattr(setup_dcc_mcp_maya, "write_mcp_snippets", lambda *_args: writes.append(True))
 
-    with pytest.raises(SystemExit, match="unsupported Core"):
+    with pytest.raises(SystemExit, match="Could not verify the Maya adapter"):
         setup_dcc_mcp_maya.main([])
 
     assert writes == []
