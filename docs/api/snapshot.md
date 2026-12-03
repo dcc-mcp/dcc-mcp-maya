@@ -4,68 +4,29 @@ Viewport capture via the `maya-render` skill.
 
 ## Tool: `maya_render__playblast`
 
-Capture the active (or specified) Maya viewport as a base64-encoded PNG.
+Capture the selected Maya model panel as a base64-encoded PNG. The tool selects the focused model panel, falling back to a visible panel or the first model panel. It does not accept a camera or display mode parameter.
 
 ### Parameters
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| `width` | int | `960` | Output image width in pixels |
-| `height` | int | `540` | Output image height in pixels |
-| `camera` | str | _(active viewport camera)_ | Camera name, e.g. `"persp"`, `"front"`, `"top"` |
-| `display_mode` | str | `"smoothShaded"` | Viewport display mode |
-
-**display_mode values:**
-
-| Value | Description |
-|-------|-------------|
-| `smoothShaded` | Smooth shaded with textures |
-| `flatShaded` | Flat-shaded polygons |
-| `wireframe` | Wireframe only |
-| `boundingBox` | Bounding box display |
+| `width` | integer | `1920` | Requested width, 1–8192 pixels |
+| `height` | integer | `1080` | Requested height, 1–8192 pixels |
+| `frame` | number | current frame | Frame to capture |
+| `percent` | integer | `100` | Resolution percentage, 1–100 |
 
 ### Return Value
 
-```json
-{
-  "image": "iVBORw0KGgoAAAANSUhEUgAAA...",
-  "width": 960,
-  "height": 540,
-  "camera": "persp",
-  "format": "png",
-  "encoding": "base64"
-}
-```
+On success, the tool result's `context` contains `image` (base64 PNG), `frame`, `width`, `height`, `off_screen`, `model_panel`, `viewport_renderer`, and `visible_model_panels`. The width and height are the clamped requested dimensions; `percent` affects capture resolution. Capture preflight or image validation can return an error instead.
 
 ### Decode the Image
 
 ```python
 import base64
 
-image_b64 = result["image"]
-image_bytes = base64.b64decode(image_b64)
-
+image_bytes = base64.b64decode(result["context"]["image"])
 with open("snapshot.png", "wb") as f:
     f.write(image_bytes)
-```
-
-### Direct Script Usage
-
-```python
-# In Maya Script Editor (Python)
-import importlib
-import sys
-
-# The script is importable from the skill's scripts directory
-from dcc_mcp_maya.skills.maya_render.scripts import playblast
-
-result = playblast.main(
-    width=1920,
-    height=1080,
-    camera="persp",
-    display_mode="smoothShaded",
-)
-print(f"Captured {result['width']}x{result['height']} image")
 ```
 
 ## Tool: `maya_render__get_render_settings`
@@ -74,14 +35,18 @@ Query the current render settings — useful for AI agents to understand the ren
 
 ### Return Value
 
+The following is an excerpt of the successful tool result:
+
 ```json
 {
-  "renderer": "arnold",
-  "width": 1920,
-  "height": 1080,
-  "start_frame": 1,
-  "end_frame": 120,
-  "image_format": "exr",
-  "output_path": "/renders/my_scene"
+  "context": {
+    "renderer": "arnold",
+    "width": 1920,
+    "height": 1080,
+    "start_frame": 1,
+    "end_frame": 120,
+    "image_format": "exr",
+    "output_path": "/renders/my_scene"
+  }
 }
 ```

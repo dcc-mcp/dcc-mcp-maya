@@ -15,49 +15,20 @@ The `maya_render__playblast` tool captures the active viewport as a **base64-enc
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `width` | int | `960` | Image width in pixels |
-| `height` | int | `540` | Image height in pixels |
-| `camera` | str | _(active)_ | Camera to render from (e.g. `"persp"`, `"top"`) |
-| `display_mode` | str | `"smoothShaded"` | Display mode: `smoothShaded`, `wireframe`, `flatShaded` |
+| `width` | integer | `1920` | Requested width, 1–8192 pixels |
+| `height` | integer | `1080` | Requested height, 1–8192 pixels |
+| `frame` | number | current frame | Frame to capture |
+| `percent` | integer | `100` | Resolution percentage, 1–100 |
+
+The tool selects the focused model panel, falling back to a visible panel or the first model panel. It does not accept a camera or display mode parameter.
 
 ## Usage Examples
 
-### Via MCP Host (Natural Language)
-
-> **"Take a screenshot of the scene"**
->
-> **"Capture the front view at 1920×1080"**
->
-> **"Show me what the scene looks like from the persp camera"**
-
-### Direct Python (Maya Script Editor)
-
-```python
-import dcc_mcp_maya
-handle = dcc_mcp_maya.start_server()
-
-# The capture happens via MCP tool call — AI agent calls it automatically
-# To test manually from Python:
-from dcc_mcp_maya.skills.maya_render.scripts import playblast
-
-result = playblast.main(width=1280, height=720, camera="persp")
-print(result["image"])   # base64-encoded PNG string
-```
+Ask the agent to capture the current viewport, or pass the parameters above to `maya_render__playblast` through the MCP tool interface.
 
 ## Return Value
 
-The tool returns a JSON object:
-
-```json
-{
-  "image": "iVBORw0KGgoAAAANSUhEUgA...",
-  "width": 960,
-  "height": 540,
-  "camera": "persp",
-  "format": "png",
-  "encoding": "base64"
-}
-```
+On success, `result["context"]["image"]` contains the base64-encoded PNG. The context also contains `frame`, `width`, `height`, `off_screen`, `model_panel`, `viewport_renderer`, and `visible_model_panels`. Width and height are the clamped requested dimensions; `percent` affects capture resolution. Capture preflight or image validation can return an error instead.
 
 ## Playblast vs Full Render
 
@@ -70,15 +41,7 @@ The tool returns a JSON object:
 
 ## Multi-Viewport Capture
 
-To capture a specific panel, set the active camera first:
-
-```
-"Set the active viewport camera to 'front', then take a screenshot"
-```
-
-This will call:
-1. `maya_cameras__set_active_camera` with `camera="front"`
-2. `maya_render__playblast`
+The tool chooses a model panel automatically. To change the view, adjust the desired panel before capture; the tool does not accept a panel or camera argument.
 
 ## Practical AI Workflow
 

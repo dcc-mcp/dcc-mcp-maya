@@ -4,47 +4,27 @@
 
 ## 工具：`maya_render__playblast`
 
-将活动（或指定）Maya 视口捕获为 base64 编码的 PNG。
+Capture the selected Maya model panel as a base64-encoded PNG. The tool selects the focused model panel, falling back to a visible panel or the first model panel. It does not accept a camera or display mode parameter.
 
 ### 参数
 
-| 名称 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `width` | int | `960` | 输出图像宽度（像素） |
-| `height` | int | `540` | 输出图像高度（像素） |
-| `camera` | str | _(活动视口摄像机)_ | 摄像机名称，如 `"persp"`、`"front"`、`"top"` |
-| `display_mode` | str | `"smoothShaded"` | 视口显示模式 |
-
-**display_mode 可选值：**
-
-| 值 | 说明 |
-|----|------|
-| `smoothShaded` | 平滑着色（带贴图） |
-| `flatShaded` | 平面着色多边形 |
-| `wireframe` | 仅线框 |
-| `boundingBox` | 包围盒显示 |
+| Name | Type | Default | Description |
+|------|------|---------|-------------|
+| `width` | integer | `1920` | Requested width, 1–8192 pixels |
+| `height` | integer | `1080` | Requested height, 1–8192 pixels |
+| `frame` | number | current frame | Frame to capture |
+| `percent` | integer | `100` | Resolution percentage, 1–100 |
 
 ### 返回值
 
-```json
-{
-  "image": "iVBORw0KGgoAAAANSUhEUgAAA...",
-  "width": 960,
-  "height": 540,
-  "camera": "persp",
-  "format": "png",
-  "encoding": "base64"
-}
-```
+On success, the tool result's `context` contains `image` (base64 PNG), `frame`, `width`, `height`, `off_screen`, `model_panel`, `viewport_renderer`, and `visible_model_panels`. The width and height are the clamped requested dimensions; `percent` affects capture resolution. Capture preflight or image validation can return an error instead.
 
 ### 解码图像
 
 ```python
 import base64
 
-image_b64 = result["image"]
-image_bytes = base64.b64decode(image_b64)
-
+image_bytes = base64.b64decode(result["context"]["image"])
 with open("snapshot.png", "wb") as f:
     f.write(image_bytes)
 ```
@@ -55,14 +35,18 @@ with open("snapshot.png", "wb") as f:
 
 ### 返回值
 
+The following is an excerpt of the successful tool result:
+
 ```json
 {
-  "renderer": "arnold",
-  "width": 1920,
-  "height": 1080,
-  "start_frame": 1,
-  "end_frame": 120,
-  "image_format": "exr",
-  "output_path": "/renders/my_scene"
+  "context": {
+    "renderer": "arnold",
+    "width": 1920,
+    "height": 1080,
+    "start_frame": 1,
+    "end_frame": 120,
+    "image_format": "exr",
+    "output_path": "/renders/my_scene"
+  }
 }
 ```
