@@ -41,7 +41,7 @@ On success, `result["context"]["image"]` contains the base64-encoded PNG. The co
 
 ## Multi-Viewport Capture
 
-The tool chooses a model panel automatically. To change the view, adjust the desired panel before capture; the tool does not accept a panel or camera argument.
+The tool chooses a model panel automatically. Focus the desired model panel before capture and adjust its view as needed; the tool does not accept a panel or camera argument.
 
 ## Practical AI Workflow
 
