@@ -4,20 +4,20 @@
 
 ## 工具：`maya_render__playblast`
 
-Capture the selected Maya model panel as a base64-encoded PNG. The tool selects the focused model panel, falling back to a visible panel or the first model panel. It does not accept a camera or display mode parameter.
+将选定的 Maya 模型面板捕获为 base64 编码的 PNG。工具优先选择获得焦点的模型面板；否则选择可见面板或第一个模型面板。它不接受摄像机或显示模式参数。
 
 ### 参数
 
-| Name | Type | Default | Description |
+| 名称 | 类型 | 默认值 | 说明 |
 |------|------|---------|-------------|
-| `width` | integer | `1920` | Requested width, 1–8192 pixels |
-| `height` | integer | `1080` | Requested height, 1–8192 pixels |
-| `frame` | number | current frame | Frame to capture |
-| `percent` | integer | `100` | Resolution percentage, 1–100 |
+| `width` | integer | `1920` | 请求宽度，1–8192 像素 |
+| `height` | integer | `1080` | 请求高度，1–8192 像素 |
+| `frame` | number | 当前帧 | 要捕获的帧 |
+| `percent` | integer | `100` | 分辨率百分比，1–100 |
 
 ### 返回值
 
-On success, the tool result's `context` contains `image` (base64 PNG), `frame`, `width`, `height`, `off_screen`, `model_panel`, `viewport_renderer`, and `visible_model_panels`. The width and height are the clamped requested dimensions; `percent` affects capture resolution. Capture preflight or image validation can return an error instead.
+成功时，工具结果的 `context` 包含 `image`（base64 PNG）、`frame`、`width`、`height`、`off_screen`、`model_panel`、`viewport_renderer` 和 `visible_model_panels`。宽高是限制在允许范围内的请求值；`percent` 会影响捕获分辨率。捕获前检查或图像验证失败时可能返回错误。
 
 ### 解码图像
 
@@ -35,7 +35,7 @@ with open("snapshot.png", "wb") as f:
 
 ### 返回值
 
-The following is an excerpt of the successful tool result:
+以下是成功结果的节选：
 
 ```json
 {
