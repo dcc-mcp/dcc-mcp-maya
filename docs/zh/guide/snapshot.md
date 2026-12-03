@@ -20,7 +20,7 @@
 | `frame` | number | current frame | Frame to capture |
 | `percent` | integer | `100` | Resolution percentage, 1–100 |
 
-The tool selects the focused model panel, falling back to a visible panel or the first model panel. It does not accept a camera or display mode parameter.
+The tool selects the focused model panel, falling back to a visible panel or the first model panel. Focus the desired model panel before capture. It does not accept a camera or display mode parameter.
 
 ## 使用示例
 
