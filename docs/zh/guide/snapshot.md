@@ -13,22 +13,22 @@
 
 ## 参数
 
-| Parameter | Type | Default | Description |
+| 参数 | 类型 | 默认值 | 说明 |
 |-----------|------|---------|-------------|
-| `width` | integer | `1920` | Requested width, 1–8192 pixels |
-| `height` | integer | `1080` | Requested height, 1–8192 pixels |
-| `frame` | number | current frame | Frame to capture |
-| `percent` | integer | `100` | Resolution percentage, 1–100 |
+| `width` | integer | `1920` | 请求宽度，1–8192 像素 |
+| `height` | integer | `1080` | 请求高度，1–8192 像素 |
+| `frame` | number | 当前帧 | 要捕获的帧 |
+| `percent` | integer | `100` | 分辨率百分比，1–100 |
 
-The tool selects the focused model panel, falling back to a visible panel or the first model panel. Focus the desired model panel before capture. It does not accept a camera or display mode parameter.
+工具优先选择获得焦点的模型面板；否则选择可见面板或第一个模型面板。捕获前请聚焦目标模型面板。工具不接受摄像机或显示模式参数。
 
 ## 使用示例
 
-Ask the agent to capture the current viewport, or pass the parameters above to `maya_render__playblast` through the MCP tool interface.
+请 Agent 捕获当前视口，或通过 MCP 工具接口将上述参数传给 `maya_render__playblast`。
 
 ## 返回值
 
-On success, `result["context"]["image"]` contains the base64-encoded PNG. The context also contains `frame`, `width`, `height`, `off_screen`, `model_panel`, `viewport_renderer`, and `visible_model_panels`. Width and height are the clamped requested dimensions; `percent` affects capture resolution. Capture preflight or image validation can return an error instead.
+成功时，`result["context"]["image"]` 包含 base64 编码的 PNG。`context` 还包含 `frame`、`width`、`height`、`off_screen`、`model_panel`、`viewport_renderer` 和 `visible_model_panels`。宽高是限制在允许范围内的请求值；`percent` 会影响捕获分辨率。捕获前检查或图像验证失败时可能返回错误。
 
 ## 硬件截图 vs 完整渲染
 
