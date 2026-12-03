@@ -13,37 +13,22 @@
 
 ## 参数
 
-| 参数 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `width` | int | `960` | 图像宽度（像素） |
-| `height` | int | `540` | 图像高度（像素） |
-| `camera` | str | _(活动摄像机)_ | 渲染摄像机（如 `"persp"`、`"top"`） |
-| `display_mode` | str | `"smoothShaded"` | 显示模式：`smoothShaded`、`wireframe`、`flatShaded` |
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `width` | integer | `1920` | Requested width, 1–8192 pixels |
+| `height` | integer | `1080` | Requested height, 1–8192 pixels |
+| `frame` | number | current frame | Frame to capture |
+| `percent` | integer | `100` | Resolution percentage, 1–100 |
+
+The tool selects the focused model panel, falling back to a visible panel or the first model panel. It does not accept a camera or display mode parameter.
 
 ## 使用示例
 
-### 通过 MCP 宿主（自然语言）
-
-> **"截取场景截图"**
->
-> **"以 1920×1080 分辨率截取正视图"**
->
-> **"用 persp 摄像机展示当前场景效果"**
+Ask the agent to capture the current viewport, or pass the parameters above to `maya_render__playblast` through the MCP tool interface.
 
 ## 返回值
 
-工具返回 JSON 对象：
-
-```json
-{
-  "image": "iVBORw0KGgoAAAANSUhEUgA...",
-  "width": 960,
-  "height": 540,
-  "camera": "persp",
-  "format": "png",
-  "encoding": "base64"
-}
-```
+On success, `result["context"]["image"]` contains the base64-encoded PNG. The context also contains `frame`, `width`, `height`, `off_screen`, `model_panel`, `viewport_renderer`, and `visible_model_panels`. Width and height are the clamped requested dimensions; `percent` affects capture resolution. Capture preflight or image validation can return an error instead.
 
 ## 硬件截图 vs 完整渲染
 

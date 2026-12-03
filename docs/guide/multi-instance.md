@@ -111,14 +111,7 @@ and matching `DCC_MCP_REGISTRY_DIR` for that launcher.
 
 ### "Stale entries after Maya crash"
 
-The gateway's heartbeat prunes dead backends within ~30 s.  To force a
-clean slate immediately:
-
-```bash
-# Remove the registry directory (recreated on next launch)
-python -c "from dcc_mcp_core import get_config_dir; import shutil, os; \
-           shutil.rmtree(os.path.join(get_config_dir(), 'registry'), ignore_errors=True)"
-```
+Check the actual `DCC_MCP_REGISTRY_DIR` used by the affected instances and identify the stale entry. Gateway liveness checks can evict dead entries; an arbitrary registry read does not guarantee cleanup. Preserve diagnostic evidence if the entry persists. Do not delete the shared registry directory or other instances' records and lock files. See [Standalone mode](standalone.md) for cleanup details.
 
 ### "One instance should run full mode, another minimal"
 

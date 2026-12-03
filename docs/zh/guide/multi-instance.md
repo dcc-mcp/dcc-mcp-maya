@@ -97,13 +97,7 @@ Sidecar 模式下 Maya 实例本来就不承担 gateway 角色；它们确保独
 
 ### 「Maya 崩溃后注册表里有僵尸条目」
 
-网关的心跳大约 30 秒内会清理掉死 backend。要立即清干净：
-
-```bash
-# 删除注册表目录（下次启动会自动重建）
-python -c "from dcc_mcp_core import get_config_dir; import shutil, os; \
-           shutil.rmtree(os.path.join(get_config_dir(), 'registry'), ignore_errors=True)"
-```
+Check the actual `DCC_MCP_REGISTRY_DIR` used by the affected instances and identify the stale entry. Gateway liveness checks can evict dead entries; an arbitrary registry read does not guarantee cleanup. Preserve diagnostic evidence if the entry persists. Do not delete the shared registry directory or other instances' records and lock files. See [Standalone mode](standalone.md) for cleanup details.
 
 ### 「一个实例跑 full 模式，另一个跑 minimal」
 
