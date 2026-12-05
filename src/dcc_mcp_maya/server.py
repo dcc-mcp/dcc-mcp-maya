@@ -40,6 +40,7 @@ from dcc_mcp_core.server_base import DccServerBase
 from dcc_mcp_maya import (
     _env,
     _executor,
+    _native_mcp_reporter,
     _project_tools,
     _readiness,
     _resources,
@@ -604,8 +605,6 @@ class MayaMcpServer(DccServerBase):
         if getattr(self, "_native_mcp_binding", None) is not None:
             return
         try:
-            from dcc_mcp_maya import _native_mcp_reporter  # noqa: PLC0415
-
             self._native_mcp_binding = _native_mcp_reporter.install_registry_binding(self)
             if self._native_mcp_binding is not None:
                 # Publish the (possibly off-main-thread) sample directly so the
@@ -619,8 +618,6 @@ class MayaMcpServer(DccServerBase):
     def refresh_native_mcp_metadata(self) -> None:
         """Re-sample the native bridge (TTL-bounded); listeners publish changes."""
         try:
-            from dcc_mcp_maya import _native_mcp_reporter  # noqa: PLC0415
-
             _native_mcp_reporter.get_reporter().snapshot()
         except Exception as exc:  # noqa: BLE001
             logger.debug("[%s] native MCP metadata refresh failed: %s", self._dcc_name, exc)

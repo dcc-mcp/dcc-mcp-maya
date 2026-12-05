@@ -266,13 +266,15 @@ def test_first_registration_from_a_background_thread_still_carries_contract(rese
     """The first registration must publish even when it runs off the main thread."""
     import threading
 
+    from dcc_mcp_maya import server as server_module
     from dcc_mcp_maya.server import MayaMcpServer
 
     reporter = _native_mcp_reporter.NativeMcpReporter(
         probe=lambda: pytest.fail("off-main-thread bind must not probe"),
         is_main_thread=lambda: False,
     )
-    monkeypatch.setattr(_native_mcp_reporter, "get_reporter", lambda: reporter)
+    # server.py holds a module-level reference, so patch the object it sees.
+    monkeypatch.setattr(server_module._native_mcp_reporter, "get_reporter", lambda: reporter)
     server = _FakeServer()
     server._native_mcp_binding = None
     server._dcc_name = "maya"
