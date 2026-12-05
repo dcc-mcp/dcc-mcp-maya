@@ -117,6 +117,21 @@ _LEVEL_READ_WRITE_CODE = 2
 _TOKEN_MODE_PER_OPEN = "per_open"
 _TOKEN_MODE_PERSISTENT = "persistent"
 
+#: Marker for "the optionVar does not exist", distinct from an unparsable value.
+_MISSING = object()
+
+_probe_seq_lock = threading.Lock()
+_probe_seq = 0
+
+
+def next_probe_seq() -> int:
+    """Return the next process-local probe sequence number."""
+    global _probe_seq
+    with _probe_seq_lock:
+        _probe_seq += 1
+        return _probe_seq
+
+
 # ``ADSK_MAYA_MCP_LEVEL_ASSISTANT`` → Assistant state, from Maya's own
 # ``prefsUpdateAssistant`` (0 off; 1/2/3 keep the server enabled).
 _ASSISTANT_LEVEL_STATE = {
@@ -142,6 +157,8 @@ class NativeMcpState:
     bridge: str
     assistant: str
     probed_at_unix: int
+    #: Process-local monotonic probe sequence; higher means "sampled later".
+    probe_seq: int = 0
     bridge_port: Optional[int] = None
     bridge_url: Optional[str] = None
     applied_tool_level: Optional[str] = None
@@ -261,6 +278,7 @@ def probe_native_mcp_bridge(
             bridge=BRIDGE_UNKNOWN,
             assistant=ASSISTANT_UNSUPPORTED,
             probed_at_unix=probed_at,
+            probe_seq=next_probe_seq(),
             bridge_override=bridge_override,
             assistant_override=assistant_override,
         )
@@ -272,6 +290,7 @@ def probe_native_mcp_bridge(
             bridge=BRIDGE_UNSUPPORTED,
             assistant=ASSISTANT_UNSUPPORTED,
             probed_at_unix=probed_at,
+            probe_seq=next_probe_seq(),
             bridge_override=bridge_override,
             assistant_override=assistant_override,
         )
@@ -283,6 +302,7 @@ def probe_native_mcp_bridge(
             bridge=BRIDGE_UNSUPPORTED,
             assistant=ASSISTANT_UNSUPPORTED,
             probed_at_unix=probed_at,
+            probe_seq=next_probe_seq(),
             bridge_override=bridge_override,
             assistant_override=assistant_override,
         )
@@ -296,6 +316,7 @@ def probe_native_mcp_bridge(
             bridge=BRIDGE_FORCED_OFF,
             assistant=assistant,
             probed_at_unix=probed_at,
+            probe_seq=next_probe_seq(),
             bridge_override=bridge_override,
             assistant_override=assistant_override,
             version=version,
@@ -310,6 +331,7 @@ def probe_native_mcp_bridge(
             bridge=BRIDGE_UNKNOWN,
             assistant=assistant,
             probed_at_unix=probed_at,
+            probe_seq=next_probe_seq(),
             bridge_override=bridge_override,
             assistant_override=assistant_override,
             version=version,
@@ -333,6 +355,7 @@ def probe_native_mcp_bridge(
         bridge=bridge,
         assistant=assistant,
         probed_at_unix=probed_at,
+        probe_seq=next_probe_seq(),
         bridge_port=int(port) if port else None,
         bridge_url=url,
         applied_tool_level=applied_level,
@@ -435,15 +458,30 @@ def _read_option_var(cmds_module: Any, name: str) -> Any:
 def _read_port_range(cmds_module: Any) -> Optional[Tuple[Optional[int], Optional[int]]]:
     """Return the bridge port range, with ``None`` for an unreadable endpoint.
 
-    Neither key set means Autodesk's defaults. A key that exists but cannot be
-    parsed as a TCP port is reported as unknown (``None``) rather than taking
-    the probe down or inventing a value.
+    A key that is **absent** falls back to its documented default.  A key that
+    exists but cannot be parsed as a TCP port is reported as unknown
+    (``None``) rather than taking the probe down or inventing a value.
     """
-    start = _read_option_var(cmds_module, _BRIDGE_PORT_START)
-    end = _read_option_var(cmds_module, _BRIDGE_PORT_END)
-    if start is None and end is None:
-        return _DEFAULT_PORT_RANGE
-    return (_to_port(start), _to_port(end))
+    start = _read_port_option(cmds_module, _BRIDGE_PORT_START)
+    end = _read_port_option(cmds_module, _BRIDGE_PORT_END)
+    default_start, default_end = _DEFAULT_PORT_RANGE
+    resolved_start = default_start if start is _MISSING else _to_port(start)
+    resolved_end = default_end if end is _MISSING else _to_port(end)
+    return (resolved_start, resolved_end)
+
+
+def _read_port_option(cmds_module: Any, name: str) -> Any:
+    """Return the raw optionVar value, or :data:`_MISSING` when it is absent."""
+    reader = getattr(cmds_module, "optionVar", None)
+    if reader is None:
+        return _MISSING
+    try:
+        if not reader(exists=name):
+            return _MISSING
+        return reader(q=name)
+    except Exception as exc:  # noqa: BLE001 - optionVars are optional
+        logger.debug("native MCP probe: optionVar %s unavailable (%s)", name, exc)
+        return _MISSING
 
 
 def _to_port(value: Any) -> Optional[int]:

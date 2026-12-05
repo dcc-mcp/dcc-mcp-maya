@@ -72,7 +72,7 @@ METADATA_KEYS = (
     "native_mcp_assistant",
 )
 
-MetadataListener = Callable[[Dict[str, str]], None]
+MetadataListener = Callable[[_native_bridge.NativeMcpState], None]
 
 
 class NativeMcpReporter:
@@ -104,7 +104,7 @@ class NativeMcpReporter:
         return self._enabled
 
     def add_listener(self, listener: MetadataListener) -> None:
-        """Call *listener* with :meth:`registry_update` after every fresh probe."""
+        """Call *listener* with the fresh state after every probe."""
         with self._lock:
             if listener not in self._listeners:
                 self._listeners.append(listener)
@@ -162,10 +162,9 @@ class NativeMcpReporter:
     def _notify(self, listeners: List[MetadataListener], state: _native_bridge.NativeMcpState) -> None:
         if not listeners:
             return
-        update = self.registry_update(state)
         for listener in listeners:
             try:
-                listener(dict(update))
+                listener(state)
             except Exception as exc:  # noqa: BLE001 - one listener must not break others
                 logger.debug("native MCP reporter listener failed: %s", exc)
 
@@ -195,6 +194,7 @@ def _unknown_state() -> _native_bridge.NativeMcpState:
         bridge=_native_bridge.BRIDGE_UNKNOWN,
         assistant=_native_bridge.ASSISTANT_UNSUPPORTED,
         probed_at_unix=int(time.time()),
+        probe_seq=_native_bridge.next_probe_seq(),
     )
 
 
@@ -217,18 +217,37 @@ class NativeMcpRegistryBinding:
     def __init__(self, server: Any, reporter: NativeMcpReporter) -> None:
         self._server = server
         self._reporter = reporter
+        self._lock = threading.RLock()
+        self._last_seq = -1
         reporter.add_listener(self.publish)
 
-    def publish(self, update: Dict[str, str]) -> None:
-        self._stage_config(update)
-        handle = getattr(self._server, "_handle", None)
-        push = getattr(handle, "update_gateway_metadata", None)
-        if push is None:
-            return
-        try:
-            push(update)
-        except Exception as exc:  # noqa: BLE001 - registry publish is best effort
-            logger.debug("native MCP metadata publish failed: %s", exc)
+    def publish(self, state: _native_bridge.NativeMcpState) -> None:
+        """Publish *state*, ignoring samples older than the last published one.
+
+        Probes can arrive out of order (a background-thread ``unknown`` sample
+        published after a main-thread ``serving`` one would otherwise clear
+        ``native_mcp_bridge_url``).  ``probe_seq`` orders samples within this
+        process, so a stale sample is dropped outright.
+        """
+        with self._lock:
+            if state.probe_seq <= self._last_seq:
+                logger.debug(
+                    "native MCP metadata: dropping stale sample seq=%s (last=%s)",
+                    state.probe_seq,
+                    self._last_seq,
+                )
+                return
+            self._last_seq = state.probe_seq
+            update = NativeMcpReporter.registry_update(state)
+            self._stage_config(update)
+            handle = getattr(self._server, "_handle", None)
+            push = getattr(handle, "update_gateway_metadata", None)
+            if push is None:
+                return
+            try:
+                push(update)
+            except Exception as exc:  # noqa: BLE001 - registry publish is best effort
+                logger.debug("native MCP metadata publish failed: %s", exc)
 
     def close(self) -> None:
         self._reporter.remove_listener(self.publish)

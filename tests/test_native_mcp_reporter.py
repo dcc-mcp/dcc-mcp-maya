@@ -20,6 +20,7 @@ def _state(**overrides):
         bridge=_native_bridge.BRIDGE_STOPPED,
         assistant=_native_bridge.ASSISTANT_ENABLED,
         probed_at_unix=1700000000,
+        probe_seq=_native_bridge.next_probe_seq(),
     )
     defaults.update(overrides)
     return _native_bridge.NativeMcpState(**defaults)
@@ -223,6 +224,46 @@ def test_binding_clears_url_when_bridge_stops(reset_cache):
 
     assert server._handle.updates[-1]["native_mcp_bridge_url"] == ""
     assert "native_mcp_bridge_url" not in server._config.instance_metadata
+
+
+def test_binding_ignores_a_stale_sample_that_would_clear_the_url(reset_cache):
+    """An older ``unknown`` sample must not overwrite a newer ``serving`` one."""
+    reporter = _native_mcp_reporter.NativeMcpReporter(
+        probe=_serving_state, ttl_secs=0.0, clock=lambda: 0.0, is_main_thread=lambda: True
+    )
+    server = _FakeServer()
+    binding = _native_mcp_reporter.NativeMcpRegistryBinding(server, reporter)
+
+    serving = _serving_state()
+    binding.publish(serving)
+    stale_unknown = _state(
+        bridge=_native_bridge.BRIDGE_UNKNOWN,
+        assistant=_native_bridge.ASSISTANT_UNSUPPORTED,
+        probe_seq=serving.probe_seq - 5,
+    )
+    binding.publish(stale_unknown)
+
+    assert len(server._handle.updates) == 1
+    assert server._handle.updates[-1]["native_mcp_bridge"] == "serving"
+    assert server._handle.updates[-1]["native_mcp_bridge_url"] == "http://127.0.0.1:27211/mcp"
+    assert server._config.instance_metadata["native_mcp_bridge_url"] == "http://127.0.0.1:27211/mcp"
+
+
+def test_binding_accepts_a_newer_sample_after_a_stale_one(reset_cache):
+    reporter = _native_mcp_reporter.NativeMcpReporter(
+        probe=_serving_state, ttl_secs=0.0, clock=lambda: 0.0, is_main_thread=lambda: True
+    )
+    server = _FakeServer()
+    binding = _native_mcp_reporter.NativeMcpRegistryBinding(server, reporter)
+
+    serving = _serving_state()
+    binding.publish(serving)
+    binding.publish(_state(bridge=_native_bridge.BRIDGE_STOPPED, probe_seq=serving.probe_seq - 1))
+    newer = _state(bridge=_native_bridge.BRIDGE_STOPPED, probe_seq=serving.probe_seq + 1)
+    binding.publish(newer)
+
+    assert len(server._handle.updates) == 2
+    assert server._handle.updates[-1]["native_mcp_bridge_url"] == ""
 
 
 def test_binding_close_stops_publishing(reset_cache):

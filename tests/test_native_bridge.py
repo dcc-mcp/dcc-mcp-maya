@@ -248,13 +248,29 @@ def test_corrupt_port_option_var_is_reported_as_unknown():
 
 @pytest.mark.parametrize("bad", ["abc", "", 0, -1, 70000, 3.5])
 def test_every_corrupt_port_endpoint_degrades_to_none(bad):
+    """A present-but-unparsable start is unknown; the absent end keeps its default."""
     state = _probe(cmds=FakeCmds(bridge_port=0, option_vars={"mcpBridgePortRangeStart": bad}))
-    assert state.port_range == (None, None)
+    assert state.port_range == (None, _native_bridge._DEFAULT_PORT_RANGE[1])
 
 
 def test_missing_port_option_vars_report_autodesk_defaults():
     state = _probe(cmds=FakeCmds(bridge_port=0, option_vars={}))
     assert state.port_range == _native_bridge._DEFAULT_PORT_RANGE
+
+
+def test_only_start_set_keeps_documented_end_default():
+    state = _probe(cmds=FakeCmds(bridge_port=0, option_vars={"mcpBridgePortRangeStart": 28000}))
+    assert state.port_range == (28000, _native_bridge._DEFAULT_PORT_RANGE[1])
+
+
+def test_only_end_set_keeps_documented_start_default():
+    state = _probe(cmds=FakeCmds(bridge_port=0, option_vars={"mcpBridgePortRangeEnd": 28050}))
+    assert state.port_range == (_native_bridge._DEFAULT_PORT_RANGE[0], 28050)
+
+
+def test_corrupt_end_alone_is_unknown_while_missing_start_uses_default():
+    state = _probe(cmds=FakeCmds(bridge_port=0, option_vars={"mcpBridgePortRangeEnd": "oops"}))
+    assert state.port_range == (_native_bridge._DEFAULT_PORT_RANGE[0], None)
 
 
 def test_corrupt_assistant_flag_keeps_documented_default():
