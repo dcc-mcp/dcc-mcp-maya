@@ -53,53 +53,91 @@ This block is generated from the catalog entry in
 Re-run the generator after changing the catalog.
 <!-- dcc-mcp-coverage-pointer:end -->
 
-## Agent workflow
+## Install and enable with the official CLI
 
-AI agents can use `dccmcp` for discovery and calls; the default local
-profile may call an instance directly, while gateway routing is available.
-IDE users may use the MCP endpoint. Prefer typed skills and tools over raw scripts.
+The standard way to install and enable this adapter is the `dccmcp` CLI from
+[dcc-mcp/dcc-mcp-cli](https://github.com/dcc-mcp/dcc-mcp-cli). The `dcc-mcp-cli`
+executable remains a compatibility alias for existing automation. The CLI is
+the control plane for every shell-capable agent; IDE users can keep using the
+MCP endpoint described in the [Quick Start](#quick-start) section.
 
 ### Install or update the CLI
 
-`dccmcp` is the preferred control path for shell-capable agents.
-The `dcc-mcp-cli` executable remains a compatibility alias. If `dccmcp` is
-missing, even when an older `dcc-mcp-cli` exists, ask the user before
-installing the latest official release:
+Install the latest official CLI release with the published installer. Review
+the script before running it; set `DCC_MCP_VERSION` to pin a specific release.
 
 ```bash
 # Linux/macOS
-curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.sh | sh
+curl -fL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.sh -o install-cli.sh
+cat install-cli.sh
+sh ./install-cli.sh
+```
 
+```powershell
 # Windows PowerShell
-powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.ps1 | iex"
+Invoke-WebRequest https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.ps1 -OutFile .\install-cli.ps1
+Get-Content -Raw .\install-cli.ps1
+& .\install-cli.ps1
 ```
 
-Keep an official build current through the release manifest:
+Windows users can also use `winget install --id DccMcp.DccMcpCli --exact`, and
+macOS users can use `brew tap dcc-mcp/tap && brew install dccmcp`. Keep the CLI
+current with `dccmcp update` (or the explicit `dccmcp update check` and
+`dccmcp update apply` forms). Updating the CLI does not update a running
+`dcc-mcp-server`; update that server in its own environment.
 
-```bash
-dccmcp update check
-dccmcp update
-```
+### Install and enable Maya
 
-`update` checks, downloads, and stages the latest CLI for the next launch. It
-does not update a running `dcc-mcp-server`; update that server in its own
-environment.
+Browse the release catalog and install this adapter. `install` stages files
+only — it does **not** start Maya, load the plugin, or register a live session.
+Read the plan's `next_steps` (or the [Install SOP](install.md)), perform those
+host-side steps, and only then check readiness:
 
 ```bash
 dccmcp dcc-types
+dccmcp install --dcc-type maya --json          # review the plan and its next_steps
+dccmcp install --dcc-type maya --execute --json  # apply after consent gating
+```
+
+Complete the `next_steps` from the install report: start Maya, wait for the
+deferred `userSetup.py` / plugin load, and launch the instance if the report
+asks for it. Then confirm the running session before tool calls:
+
+```bash
+dccmcp wait-ready --dcc-type maya
 dccmcp list
+```
+
+`dcc-types` reports release-catalog support, and `list` reports live sessions.
+A filesystem plugin link alone is not live readiness — `wait-ready` and `list`
+must report the running instance before calls route to it.
+
+If a tool belongs to an inactive progressive skill, load it before retrying:
+
+```bash
+dccmcp load-skill <skill-name> --dcc-type maya
+```
+
+Use typed tools for scene work:
+
+```bash
 dccmcp search --query "<task>" --dcc-type maya
 dccmcp describe <tool-slug>
 dccmcp call <tool-slug> --json '{"key":"value"}'
 ```
 
-`dcc-types` reports release-catalog support; `list` reports live sessions. If a
-search returns a `next_step`, follow it to load a skill, describe the tool, or call it as directed. For post-task improvement,
-route task calls with `--require-gateway --agent-session-id <task-id>`, then
-query `dccmcp stats --range 24h --session-id <task-id>`. Direct local MCP
-calls are not included in gateway statistics. Pass the bounded evidence to
-the `review_skill_improvement` prompt from `dcc-mcp-skills-creator`.
+For post-task improvement, attach a stable session id with `--agent-session-id
+<task-id>` (via `--require-gateway`), then query `dccmcp stats --range 24h
+--session-id <task-id>`. Direct local MCP calls are not included in gateway
+statistics. Pass the bounded evidence to the `review_skill_improvement` prompt
+from `dcc-mcp-skills-creator`.
 
+## Agent workflow
+
+AI agents can use `dccmcp` for discovery and calls (the `dcc-mcp-cli` alias also
+works); the default local profile may call an instance directly, while gateway
+routing is available. IDE users may use the MCP endpoint. Prefer typed skills
+and tools over raw scripts.
 
 Bring Autodesk Maya to MCP-native AI agents.
 
@@ -154,9 +192,45 @@ The Maya plugin starts a Rust `dcc-mcp-server` sidecar by default, so HTTP and g
 
 ## Quick Start
 
-Agent-assisted setup is available if you want an AI agent to install the
-Maya-side dependencies, write MCP host config, and walk you through loading the
-plugin:
+Install Maya through the official CLI (see
+[Install and enable with the official CLI](#install-and-enable-with-the-official-cli)):
+
+```bash
+dccmcp dcc-types
+dccmcp install --dcc-type maya --json            # review the plan and its next_steps
+dccmcp install --dcc-type maya --execute --json  # apply after consent gating
+```
+
+Complete the plan's `next_steps` (start Maya, wait for the deferred plugin load,
+and launch the instance if requested). `install` does not start a host or
+create a live registration. Then verify readiness:
+
+```bash
+dccmcp wait-ready --dcc-type maya
+dccmcp list
+```
+
+`dccmcp list` must include `dcc_type=maya` before tool calls will route to the
+running session. Smoke test from your MCP host or shell:
+
+```text
+Search for Maya tools, load the maya-primitives skill, and create a cube.
+```
+
+IDE users can also point an MCP client at the stable gateway URL:
+
+```json
+{
+  "mcpServers": {
+    "maya": {
+      "url": "http://127.0.0.1:9765/mcp"
+    }
+  }
+}
+```
+
+Agent-assisted setup is available if you want an AI agent to walk through the
+host-side steps:
 
 ```text
 Help me install dcc-mcp-maya using https://github.com/dcc-mcp/dcc-mcp-maya/blob/main/install.md.
@@ -166,6 +240,12 @@ The agent should follow
 [`install.md`](https://github.com/dcc-mcp/dcc-mcp-maya/blob/main/install.md),
 which delegates the setup workflow to
 [`skills/dcc-mcp-maya-setup`](https://github.com/dcc-mcp/dcc-mcp-maya/tree/main/skills/dcc-mcp-maya-setup).
+
+### Host-side and manual installation (supplementary)
+
+These paths only apply when the official CLI cannot own the host lifecycle,
+for example a studio-managed Maya deployment or a source checkout. They are
+not the standard path.
 
 Install into Maya's Python. The normal install includes the standard
 `dcc-mcp-server` runtime used by the default gateway path:
@@ -178,24 +258,6 @@ Load the Maya plugin from `maya/plugin/dcc_mcp_maya_plugin.py` with
 **Window > Settings/Preferences > Plug-in Manager**. The plugin starts the
 Maya bridge, starts or joins the local gateway, and installs the Qt dispatcher
 needed by `affinity: main` tools.
-
-Configure your MCP host to the gateway URL:
-
-```json
-{
-  "mcpServers": {
-    "maya": {
-      "url": "http://127.0.0.1:9765/mcp"
-    }
-  }
-}
-```
-
-Smoke test from your MCP host:
-
-```text
-Search for Maya tools, load the maya-primitives skill, and create a cube.
-```
 
 For auto-start, copy or source the bundled `maya/userSetup.py`. It defers
 plugin loading until Maya is idle and uses the same gateway path as the
@@ -331,6 +393,11 @@ Set the flag before Maya starts. It is read per call, and the regression suite c
 
 ## Installation
 
+The standard install path is the `dccmcp` CLI described in
+[Install and enable with the official CLI](#install-and-enable-with-the-official-cli).
+The paths below are host-side supplements for studio-managed deployments and
+source checkouts; use them only when the CLI cannot own the Maya lifecycle.
+
 ### PyPI
 
 ```bash
@@ -345,8 +412,13 @@ in-process Python bridge dependencies such as `dcc-mcp-core`, plus the
 Each archive includes `module-info.json` with `adapter_version`,
 `embedded_core_version`, and `bundled_server_version` so release smoke reports
 can distinguish the Maya adapter, embedded core runtime, sidecar server, and
-external CLI/gateway versions. `embedded_core_version` is intentionally pinned
-to `0.19.4` while Maya 2022/Python 3.7 compatibility is maintained.
+external CLI/gateway versions. The module assembler resolves
+`dcc-mcp-core` from the declared PyPI dependency range (latest compatible
+release, falling back to the declared minimum if PyPI is unreachable);
+`embedded_core_version` records the exact version verified in the archive,
+not a fixed pin. On Windows and Linux, the Maya 2022 / Python 3.7 module
+keeps Python 3.7-compatible wheels through 2026-12-31, provided a matching
+cp37 wheel is available; macOS packages exclude Maya 2022.
 Clean-machine verification:
 
 ```bash
