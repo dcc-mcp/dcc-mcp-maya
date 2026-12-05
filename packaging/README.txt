@@ -15,8 +15,11 @@ Version metadata
 ----------------
 module-info.json records adapter_version, embedded_core_version, and
 bundled_server_version. embedded_core_version may be older than the CLI or
-gateway version; for this release line it is pinned to 0.19.4 to preserve
-Maya 2022 / Python 3.7 compatibility.
+gateway version; it records the exact dcc-mcp-core version verified in the
+archive, resolved from the declared PyPI dependency range (latest compatible
+release, falling back to the declared minimum if PyPI is unreachable).
+Maya 2022 / Python 3.7 builds keep Python 3.7-compatible wheels through
+2026-12-31.
 
 Installation
 ------------

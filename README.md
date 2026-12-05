@@ -88,21 +88,29 @@ current with `dccmcp update` (or the explicit `dccmcp update check` and
 
 ### Install and enable Maya
 
-Browse the release catalog, install this adapter, and confirm a running Maya
-session is registered before tool calls:
+Browse the release catalog and install this adapter. `install` stages files
+only — it does **not** start Maya, load the plugin, or register a live session.
+Read the plan's `next_steps` (or the [Install SOP](install.md)), perform those
+host-side steps, and only then check readiness:
 
 ```bash
 dccmcp dcc-types
-dccmcp install --dcc-type maya --execute --json
+dccmcp install --dcc-type maya --json          # review the plan and its next_steps
+dccmcp install --dcc-type maya --execute --json  # apply after consent gating
+```
+
+Complete the `next_steps` from the install report: start Maya, wait for the
+deferred `userSetup.py` / plugin load, and launch the instance if the report
+asks for it. Then confirm the running session before tool calls:
+
+```bash
 dccmcp wait-ready --dcc-type maya
 dccmcp list
 ```
 
-`install` builds an auditable plan by default; `--execute` applies it after
-consent gating. Review the plan first with `dccmcp install --dcc-type maya
---json`. `dcc-types` reports release-catalog support, and `list` reports live
-sessions. A filesystem plugin link alone is not live readiness — `wait-ready`
-and `list` must report the running instance before calls route to it.
+`dcc-types` reports release-catalog support, and `list` reports live sessions.
+A filesystem plugin link alone is not live readiness — `wait-ready` and `list`
+must report the running instance before calls route to it.
 
 If a tool belongs to an inactive progressive skill, load it before retrying:
 
@@ -184,12 +192,20 @@ The Maya plugin starts a Rust `dcc-mcp-server` sidecar by default, so HTTP and g
 
 ## Quick Start
 
-Install and enable Maya through the official CLI (see
+Install Maya through the official CLI (see
 [Install and enable with the official CLI](#install-and-enable-with-the-official-cli)):
 
 ```bash
 dccmcp dcc-types
-dccmcp install --dcc-type maya --execute --json
+dccmcp install --dcc-type maya --json            # review the plan and its next_steps
+dccmcp install --dcc-type maya --execute --json  # apply after consent gating
+```
+
+Complete the plan's `next_steps` (start Maya, wait for the deferred plugin load,
+and launch the instance if requested). `install` does not start a host or
+create a live registration. Then verify readiness:
+
+```bash
 dccmcp wait-ready --dcc-type maya
 dccmcp list
 ```
@@ -396,9 +412,11 @@ in-process Python bridge dependencies such as `dcc-mcp-core`, plus the
 Each archive includes `module-info.json` with `adapter_version`,
 `embedded_core_version`, and `bundled_server_version` so release smoke reports
 can distinguish the Maya adapter, embedded core runtime, sidecar server, and
-external CLI/gateway versions. The bundled core payload is the latest release
-compatible with the target Maya Python; `embedded_core_version` records the
-exact verified version. Maya 2022 / Python 3.7 builds keep Python 3.7-compatible
+external CLI/gateway versions. The module assembler resolves
+`dcc-mcp-core` from the declared PyPI dependency range (latest compatible
+release, falling back to the declared minimum if PyPI is unreachable);
+`embedded_core_version` records the exact version verified in the archive,
+not a fixed pin. Maya 2022 / Python 3.7 builds keep Python 3.7-compatible
 wheels through 2026-12-31.
 Clean-machine verification:
 
