@@ -941,6 +941,7 @@ def _maybe_spawn_sidecar() -> bool:
         # plugin no longer needs to mirror core's path resolution here.
         _sidecar_handle = start_sidecar(
             adapter_version=VERSION,
+            app_version=_resolve_host_app_version(),
             display_name=_resolve_sidecar_display_name(),
             discovery_mcp_url=_handle.mcp_url() if _handle is not None else None,
             gateway_name=_resolve_gateway_name(),
@@ -1326,6 +1327,22 @@ def _resolve_sidecar_display_name() -> str:
         logger.debug("Maya version lookup for sidecar display name failed: %s", exc)
         version = "unknown"
     return "Maya {0} pid {1}".format(version, os.getpid())
+
+
+def _resolve_host_app_version() -> str:
+    """Return Maya's version for the sidecar registry row.
+
+    Core 0.22.2 writes ``version: null`` for per-DCC sidecar rows because the
+    Rust sidecar never had a host-version source.  Newer cores honour
+    ``--app-version`` / ``DCC_MCP_APP_VERSION``; older ones ignore both, so
+    passing it unconditionally is safe and future-proof.
+    """
+    try:
+        version = str(cmds.about(version=True)).strip()
+    except Exception as exc:  # noqa: BLE001 - display/diagnostic only
+        logger.debug("Maya version lookup for sidecar app version failed: %s", exc)
+        return ""
+    return "" if version.lower() == "unknown" else version
 
 
 def _resolve_gateway_name() -> str:

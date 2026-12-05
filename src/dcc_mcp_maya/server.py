@@ -475,6 +475,10 @@ class MayaMcpServer(DccServerBase):
         (``Interrupted``) and returns before the HTTP handler that
         originally enqueued the job gives up and closes the response.
         """
+        binding = getattr(self, "_native_mcp_binding", None)
+        if binding is not None:
+            binding.close()
+            self._native_mcp_binding = None
         dispatcher = self._maya_dispatcher
         if dispatcher is not None:
             try:
@@ -544,6 +548,7 @@ class MayaMcpServer(DccServerBase):
         """Run core skill discovery without re-entering Maya's phase pipeline."""
         minimal_mode = self._build_minimal_mode_config(context.minimal)
         self._configure_skill_load_transform()
+        self._bind_native_mcp_metadata()
         super().register_builtin_actions(
             extra_skill_paths=context.extra_skill_paths,
             include_bundled=context.include_bundled,
@@ -586,6 +591,35 @@ class MayaMcpServer(DccServerBase):
             )
         except Exception as exc:  # noqa: BLE001
             logger.debug("[%s] resources registration failed: %s", "maya", exc)
+
+    def _bind_native_mcp_metadata(self) -> None:
+        """Publish the ``native_mcp_*`` contract into this server's registry row.
+
+        The binding stages the keys into ``config.instance_metadata`` (read at
+        registration) and pushes updates through
+        ``handle.update_gateway_metadata`` whenever the reporter re-probes.
+        The initial probe happens here, on the main thread, so the first
+        registration already carries the contract.
+        """
+        if getattr(self, "_native_mcp_binding", None) is not None:
+            return
+        try:
+            from dcc_mcp_maya import _native_mcp_reporter  # noqa: PLC0415
+
+            self._native_mcp_binding = _native_mcp_reporter.install_registry_binding(self)
+            if self._native_mcp_binding is not None:
+                _native_mcp_reporter.get_reporter().snapshot(refresh=True)
+        except Exception as exc:  # noqa: BLE001 - never block startup
+            logger.debug("[%s] native MCP metadata binding failed: %s", self._dcc_name, exc)
+
+    def refresh_native_mcp_metadata(self) -> None:
+        """Re-sample the native bridge (TTL-bounded); listeners publish changes."""
+        try:
+            from dcc_mcp_maya import _native_mcp_reporter  # noqa: PLC0415
+
+            _native_mcp_reporter.get_reporter().snapshot()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[%s] native MCP metadata refresh failed: %s", self._dcc_name, exc)
 
     def _strict_skill_scan(
         self,
@@ -824,6 +858,10 @@ class MayaMcpServer(DccServerBase):
         """
         if not self.is_running:
             return False
+        # Refresh the native MCP contract at the same cadence as the rest of
+        # the capability snapshot.  The reporter caches for ~5 s, so this
+        # costs at most one ``cmds.mcpBridge(query=True)`` per heartbeat.
+        self.refresh_native_mcp_metadata()
         gateway_port = getattr(self._config, "gateway_port", 0)
         if not gateway_port or gateway_port <= 0:
             # Single-process mode: nothing to publish to.

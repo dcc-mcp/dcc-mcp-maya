@@ -220,6 +220,7 @@ def start_sidecar(
     instance_id: Optional[str] = None,
     display_name: Optional[str] = None,
     adapter_version: Optional[str] = None,
+    app_version: Optional[str] = None,
     discovery_mcp_url: Optional[str] = None,
     gateway_name: Optional[str] = None,
     extra_args: Optional[list] = None,
@@ -253,6 +254,13 @@ def start_sidecar(
             the row (``--adapter-version``). The plug-in passes its own
             ``VERSION`` here so gateway and admin diagnostics can report
             adapter generations.
+        app_version: host application version (``--app-version``, env
+            ``DCC_MCP_APP_VERSION``). This is the value the gateway shows as
+            the instance ``version``; without it a sidecar row reports
+            ``version: null`` and the display id degrades to
+            ``maya@unknown-…``. Cores older than the flag's introduction
+            simply ignore the environment variable, so this is safe to pass
+            unconditionally.
         discovery_mcp_url: read-only in-process MCP/REST endpoint used by
             the gateway for ``tools/list``, schema describe, resources,
             prompts, and admin skill inventory. Tool calls still route
@@ -301,6 +309,11 @@ def start_sidecar(
     spawn_env = os.environ.copy()
     if extra_env:
         spawn_env.update(extra_env)
+    if app_version:
+        # Older cores write ``version: null`` for sidecar rows and do not
+        # accept ``--app-version``; the env var is the portable signal and the
+        # flag is added below only when the installed core understands it.
+        spawn_env["DCC_MCP_APP_VERSION"] = str(app_version)
 
     try:
         from dcc_mcp_core.install_lifecycle import build_sidecar_command  # noqa: PLC0415
@@ -333,17 +346,9 @@ def start_sidecar(
     }
     if discovery_mcp_url:
         launch_kwargs["discovery_mcp_url"] = discovery_mcp_url
-    try:
-        launch_contract = build_sidecar_command(**launch_kwargs)
-    except TypeError as exc:
-        if "discovery_mcp_url" not in str(exc):
-            raise
-        launch_kwargs.pop("discovery_mcp_url", None)
-        logger.debug(
-            "dcc-mcp-maya: core sidecar helper does not accept discovery_mcp_url; "
-            "continuing without sidecar discovery endpoint metadata"
-        )
-        launch_contract = build_sidecar_command(**launch_kwargs)
+    if app_version:
+        launch_kwargs["app_version"] = str(app_version)
+    launch_contract = _build_sidecar_command_compat(build_sidecar_command, launch_kwargs)
     if not launch_contract.get("success"):
         _stop_qt_server(stop_qt_server_fn)
         reason = launch_contract.get("reason") or "invalid_sidecar_launch"
@@ -443,6 +448,34 @@ def stop_sidecar(
 
 
 # ── internal helpers ──────────────────────────────────────────────
+
+
+_OPTIONAL_LAUNCH_KWARGS = ("app_version", "discovery_mcp_url")
+
+
+def _build_sidecar_command_compat(build_fn, launch_kwargs: dict) -> dict:
+    """Call core's ``build_sidecar_command`` while tolerating older cores.
+
+    Newer optional kwargs are dropped one at a time when the installed core
+    rejects them with ``TypeError``; any other ``TypeError`` propagates.
+    """
+    kwargs = dict(launch_kwargs)
+    while True:
+        try:
+            return build_fn(**kwargs)
+        except TypeError as exc:
+            message = str(exc)
+            unsupported = next(
+                (name for name in _OPTIONAL_LAUNCH_KWARGS if name in kwargs and name in message),
+                None,
+            )
+            if unsupported is None:
+                raise
+            kwargs.pop(unsupported)
+            logger.debug(
+                "dcc-mcp-maya: core sidecar helper does not accept %s; continuing without it",
+                unsupported,
+            )
 
 
 def _start_qt_server(port, start_qt_server_fn):

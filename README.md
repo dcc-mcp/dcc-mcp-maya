@@ -503,6 +503,7 @@ Useful plugin defaults:
 | `DCC_MCP_MAYA_FAULTHANDLER` | `1` | `0` disables fatal-signal traceback logging from the Maya plugin. |
 | `DCC_MCP_MAYA_SUPPRESS_CRASH_REPORTER` | `0` | `1` suppresses Maya crash reporter dialogs during unattended startup. |
 | `DCC_MCP_MAYA_AUTO_DISMISS_CRASH_DIALOG` | `0` | `1` auto-dismisses detected Maya Qt recovery dialogs after main-thread tool calls and surfaces `maya_recovered` in results/context. |
+| `DCC_MCP_MAYA_NATIVE_MCP_REPORT` | `1` | `0` stops probing Maya 2027's native MCP bridge and publishing the `native_mcp_*` keys. |
 | `DCC_MCP_MAYA_DISABLE_AUTOSAVE` | `1` | `0` opts out of the plugin's AutoSave suppression during MCP jobs. |
 | `DCC_MCP_MAYA_SAFE_SESSION` | `1` | `0` disables the modal-dialog firewall around MCP-dispatched jobs. |
 | `DCC_MCP_MAYA_DISABLE_EXECUTE_PYTHON` | `0` | Refuse `execute_python`. |
@@ -599,6 +600,7 @@ def render_frames(frames):
 - [MCP resources](docs/guide/mcp-resources.md)
 - [Tool inventory](docs/guide/mcp-tools.md)
 - [Shutdown matrix](docs/guide/shutdown-matrix.md)
+- [Maya 2027 native MCP](docs/guide/maya-2027-native-mcp.md)
 - [API reference](docs/api/server.md)
 
 ## Development

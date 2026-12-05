@@ -20,10 +20,11 @@ metadata:
     - debug
     - hot-reload
     - ui-capture
+    - native-mcp
     search-hint: |-
       develop maya tools, attach python project, hot reload modules, run
       project entrypoint, debugpy attach, capture maya ui screenshot, script
-      stdout stderr traceback diagnostics
+      stdout stderr traceback diagnostics, maya 2027 native mcp bridge status
     tools: tools.yaml
     groups: groups.yaml
 ---
@@ -50,6 +51,10 @@ wants to restrict which local projects can be attached.
 - `capture_ui` — Capture the Maya main window or a named Qt widget as PNG
 - `ui_snapshot` / `ui_find` / `ui_action` — Inspect and operate Maya Qt UI controls, with optional action evidence artifacts
 - `make_node_ref` / `resolve_node_ref` — Build and resolve stable Maya node references
+- `native_mcp_status` — Read-only snapshot of Maya 2027+ native MCP services (Autodesk
+  Assistant and the third-party MCP bridge), including bridge URL/port/level/token
+  mode. Never opens the bridge, writes optionVars, or reads the bridge token. See
+  `docs/guide/maya-2027-native-mcp.md`.
 - `run_check` — Reload, run an entrypoint, capture diagnostics/artifacts/session events, optionally grab UI
 
 ## Restricted mode

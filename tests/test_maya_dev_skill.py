@@ -643,6 +643,7 @@ def test_maya_dev_tools_yaml_contract() -> None:
         "ui_action",
         "make_node_ref",
         "resolve_node_ref",
+        "native_mcp_status",
         "run_check",
     }
     assert set(tools) == expected
@@ -650,5 +651,8 @@ def test_maya_dev_tools_yaml_contract() -> None:
     assert tools["ui_snapshot"]["annotations"]["read_only_hint"] is True
     assert tools["ui_action"]["affinity"] == "main"
     assert tools["make_node_ref"]["annotations"]["read_only_hint"] is True
+    assert tools["native_mcp_status"]["execution"] == "sync"
+    assert tools["native_mcp_status"]["affinity"] == "main"
+    assert tools["native_mcp_status"]["annotations"]["read_only_hint"] is True
     assert tools["run_check"]["timeout_hint_secs"] == 300
     assert tools["run_entrypoint"]["affinity"] == "main"
