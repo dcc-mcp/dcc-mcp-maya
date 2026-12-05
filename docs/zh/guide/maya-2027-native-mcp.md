@@ -25,7 +25,20 @@ Maya 2020–2026 没有原生 MCP，本文中的探测在这些版本上一律�
 | `mcpAllowTrustedScripting` | `false` | 允许脚本工具免审执行。 |
 | `mcpShowScriptPreview` | `true` | 脚本需用户在预览卡片中点 **Run** 才执行。 |
 
-设置 `ADSK_MAYA_MCP_LEVEL_ASSISTANT` 时会覆盖以上四项。
+`ADSK_MAYA_MCP_LEVEL_ASSISTANT` 匹配 `^[0-3]$` 时覆盖以上四项。映射来自
+Maya 自身的 `prefsUpdateAssistant`（`scripts/startup/updatePrefWndUI.mel`：
+"Levels: 0 off, 1 read-only, 2 and 3 read-only plus scripting"，实现为
+`serverEnabled = (level >= 1)`）：
+
+| Level | Assistant 服务 | 只读工具 | 可信脚本 |
+|-------|----------------|----------|----------|
+| 0 | 关闭 | — | — |
+| 1 | 开启 | 是 | 否 |
+| 2 | 开启 | 是 | 是 |
+| 3 | 开启 | 是 | 是 |
+
+脚本预览在所有 level 下都保持开启；非法值被忽略。探测结果以最终的服务器状态
+写入 `native_mcp_assistant`。
 
 ### Bridge 设置
 
@@ -38,8 +51,18 @@ Maya 2020–2026 没有原生 MCP，本文中的探测在这些版本上一律�
 | `mcpBridgePortRangeStart` / `End` | `27210` / `27219` | bridge 监听的端口范围。 |
 | `mcpBridgeTokenMode` | `1` | `1` 每次打开换新 token，`2` 保留到重新生成。 |
 
-`ADSK_MAYA_MCP_LEVEL_BRIDGE`（`0`–`3`）覆盖开关与工具级别，`0` 表示强制
-关闭。Autodesk 未说明 `3` 的含义。
+`ADSK_MAYA_MCP_LEVEL_BRIDGE`（`0`–`3`）覆盖开关与工具级别，语义来自同一文件
+中的 `prefsUpdateMcp`：
+
+| Level | 是否允许打开 bridge | Opt-in 级别 |
+|-------|---------------------|-------------|
+| 0 | 永不（强制关闭） | — |
+| 1 | 允许，仍由用户打开 | 只读 |
+| 2 | 允许，仍由用户打开 | 读写 |
+| 3 | 允许，仍由用户打开 | 读写，无安全检查 |
+
+`createPrefWndUI.mel` 注明 level 3 是"read-write with no security check"，
+只能通过环境变量触发。
 
 ### Bridge 协议
 
@@ -102,6 +125,8 @@ dcc-mcp-cli call maya_dev__native_mcp_status --json '{}'
 返回 `supported`、bridge 状态、URL、端口范围、已应用/已配置的工具级别、
 token 模式（不含 token 本身）、`ADSK_MAYA_MCP_LEVEL_*` 覆盖情况以及
 Assistant 状态。该工具为 `execution: sync`、`affinity: main`、只读。
+
+端口范围中已存在但无法解析的端点报告为 `null`，不会让调用失败。
 
 ## 注册表 metadata 契约
 

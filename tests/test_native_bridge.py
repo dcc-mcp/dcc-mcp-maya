@@ -222,9 +222,38 @@ def test_assistant_override_wins_over_stored_preference(monkeypatch):
     assert state.assistant == _native_bridge.ASSISTANT_ENABLED
 
 
-def test_corrupt_port_option_var_falls_back_to_defaults():
-    option_vars = {"mcpBridgePortRangeStart": "invalid", "mcpBridgePortRangeEnd": "70000"}
+@pytest.mark.parametrize(
+    "level,expected",
+    [
+        ("0", _native_bridge.ASSISTANT_DISABLED),
+        ("1", _native_bridge.ASSISTANT_ENABLED),
+        ("2", _native_bridge.ASSISTANT_ENABLED),
+        ("3", _native_bridge.ASSISTANT_ENABLED),
+    ],
+)
+@pytest.mark.parametrize("stored", [0, 1])
+def test_assistant_levels_match_maya_prefsupdateassistant(monkeypatch, level, expected, stored):
+    """Levels come from updatePrefWndUI.mel: 0 off, 1-3 keep the server on."""
+    monkeypatch.setenv(_native_bridge.ENV_LEVEL_ASSISTANT, level)
+    state = _probe(cmds=FakeCmds(option_vars={"mcpServerEnabled": stored}))
+    assert state.assistant == expected
+
+
+def test_corrupt_port_option_var_is_reported_as_unknown():
+    option_vars = {"mcpBridgePortRangeStart": "invalid", "mcpBridgePortRangeEnd": 27219}
     state = _probe(cmds=FakeCmds(bridge_port=0, option_vars=option_vars))
+    assert state.port_range == (None, 27219)
+    assert state.to_dict()["bridge"]["port_range"] == [None, 27219]
+
+
+@pytest.mark.parametrize("bad", ["abc", "", 0, -1, 70000, 3.5])
+def test_every_corrupt_port_endpoint_degrades_to_none(bad):
+    state = _probe(cmds=FakeCmds(bridge_port=0, option_vars={"mcpBridgePortRangeStart": bad}))
+    assert state.port_range == (None, None)
+
+
+def test_missing_port_option_vars_report_autodesk_defaults():
+    state = _probe(cmds=FakeCmds(bridge_port=0, option_vars={}))
     assert state.port_range == _native_bridge._DEFAULT_PORT_RANGE
 
 

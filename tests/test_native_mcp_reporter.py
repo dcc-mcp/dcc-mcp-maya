@@ -260,3 +260,36 @@ def test_registry_update_never_contains_token_material(reset_cache):
             value in ("", "serving", "http://127.0.0.1:27211/mcp", "read_write", "persistent", "enabled")
             or value.isdigit()
         )
+
+
+def test_first_registration_from_a_background_thread_still_carries_contract(reset_cache, monkeypatch):
+    """The first registration must publish even when it runs off the main thread."""
+    import threading
+
+    from dcc_mcp_maya.server import MayaMcpServer
+
+    reporter = _native_mcp_reporter.NativeMcpReporter(
+        probe=lambda: pytest.fail("off-main-thread bind must not probe"),
+        is_main_thread=lambda: False,
+    )
+    monkeypatch.setattr(_native_mcp_reporter, "get_reporter", lambda: reporter)
+    server = _FakeServer()
+    server._native_mcp_binding = None
+    server._dcc_name = "maya"
+    errors = []
+
+    def run():
+        try:
+            MayaMcpServer._bind_native_mcp_metadata(server)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join(timeout=10)
+
+    assert errors == []
+    assert server._config.instance_metadata["native_mcp_bridge"] == "unknown"
+    assert server._handle.updates
+    assert server._handle.updates[-1]["native_mcp_bridge"] == "unknown"
+    assert set(server._handle.updates[-1]) == set(_native_mcp_reporter.METADATA_KEYS)

@@ -25,7 +25,20 @@ Preferences category **Assistant**:
 | `mcpAllowTrustedScripting` | `false` | Allow script tools without review. |
 | `mcpShowScriptPreview` | `true` | Scripts wait for the user to click **Run** in a preview card. |
 
-`ADSK_MAYA_MCP_LEVEL_ASSISTANT` overrides these four when set.
+`ADSK_MAYA_MCP_LEVEL_ASSISTANT` overrides these four when it matches
+`^[0-3]$`. The mapping is Maya's own, from `prefsUpdateAssistant` in
+`scripts/startup/updatePrefWndUI.mel` ("Levels: 0 off, 1 read-only, 2 and 3
+read-only plus scripting", applied as `serverEnabled = (level >= 1)`):
+
+| Level | Assistant server | Read-only tools | Trusted scripting |
+|-------|------------------|-----------------|-------------------|
+| 0 | off | — | — |
+| 1 | on | yes | no |
+| 2 | on | yes | yes |
+| 3 | on | yes | yes |
+
+The script preview stays on for every level. An invalid value is ignored,
+and the probe reports the resulting server state as `native_mcp_assistant`.
 
 ### Bridge settings
 
@@ -39,8 +52,17 @@ Preferences category **MCP**:
 | `mcpBridgeTokenMode` | `1` | `1` new token on every open, `2` keep the token until regenerated. |
 
 `ADSK_MAYA_MCP_LEVEL_BRIDGE` (`0`–`3`) overrides the enabled state and tool
-level; `0` forces the bridge off. The meaning of `3` is not documented by
-Autodesk.
+level, per `prefsUpdateMcp` in the same file:
+
+| Level | Bridge may open | Opt-in level |
+|-------|-----------------|--------------|
+| 0 | never (forced off) | — |
+| 1 | yes, the user still opens it | read-only |
+| 2 | yes, the user still opens it | read-write |
+| 3 | yes, the user still opens it | read-write, no security check |
+
+`createPrefWndUI.mel` documents level 3 as "read-write with no security
+check", reachable only through the environment variable.
 
 ### Bridge protocol
 
@@ -106,6 +128,9 @@ The result reports `supported`, the bridge state, URL, port range,
 applied/configured tool level, token mode (never the token), any
 `ADSK_MAYA_MCP_LEVEL_*` override, and the Assistant state. The tool is
 `execution: sync`, `affinity: main`, read-only.
+
+A port-range endpoint that exists but cannot be parsed is reported as
+`null` instead of failing the call.
 
 ## Registry metadata contract
 

@@ -117,6 +117,15 @@ _LEVEL_READ_WRITE_CODE = 2
 _TOKEN_MODE_PER_OPEN = "per_open"
 _TOKEN_MODE_PERSISTENT = "persistent"
 
+# ``ADSK_MAYA_MCP_LEVEL_ASSISTANT`` → Assistant state, from Maya's own
+# ``prefsUpdateAssistant`` (0 off; 1/2/3 keep the server enabled).
+_ASSISTANT_LEVEL_STATE = {
+    0: "disabled",
+    1: "enabled",
+    2: "enabled",
+    3: "enabled",
+}
+
 
 @dataclass(frozen=True)
 class NativeMcpState:
@@ -137,7 +146,7 @@ class NativeMcpState:
     bridge_url: Optional[str] = None
     applied_tool_level: Optional[str] = None
     configured_tool_level: Optional[str] = None
-    port_range: Optional[Tuple[int, int]] = None
+    port_range: Optional[Tuple[Optional[int], Optional[int]]] = None
     token_mode: Optional[str] = None
     bridge_override: Optional["EnvOverride"] = None
     assistant_override: Optional["EnvOverride"] = None
@@ -423,23 +432,32 @@ def _read_option_var(cmds_module: Any, name: str) -> Any:
         return None
 
 
-def _read_port_range(cmds_module: Any) -> Optional[Tuple[int, int]]:
+def _read_port_range(cmds_module: Any) -> Optional[Tuple[Optional[int], Optional[int]]]:
+    """Return the bridge port range, with ``None`` for an unreadable endpoint.
+
+    Neither key set means Autodesk's defaults. A key that exists but cannot be
+    parsed as a TCP port is reported as unknown (``None``) rather than taking
+    the probe down or inventing a value.
+    """
     start = _read_option_var(cmds_module, _BRIDGE_PORT_START)
     end = _read_option_var(cmds_module, _BRIDGE_PORT_END)
     if start is None and end is None:
         return _DEFAULT_PORT_RANGE
-    resolved_start = _to_port(start, _DEFAULT_PORT_RANGE[0])
-    resolved_end = _to_port(end, _DEFAULT_PORT_RANGE[1])
-    return (resolved_start, resolved_end)
+    return (_to_port(start), _to_port(end))
 
 
-def _to_port(value: Any, fallback: int) -> int:
-    """Coerce a stored port optionVar, falling back on corrupt values."""
+def _to_port(value: Any) -> Optional[int]:
+    """Coerce a stored port optionVar; ``None`` when absent or corrupt."""
+    if value is None:
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
     try:
         port = int(value)
     except (TypeError, ValueError):
-        return fallback
-    return port if 0 < port <= 65535 else fallback
+        logger.debug("native MCP probe: unreadable port optionVar value %r", value)
+        return None
+    return port if 0 < port <= 65535 else None
 
 
 def _to_flag(value: Any, fallback: bool) -> bool:
@@ -455,17 +473,21 @@ def _resolve_assistant(
     assistant_supported: bool,
     override: Optional[EnvOverride],
 ) -> str:
+    """Resolve Assistant state.
+
+    ``ADSK_MAYA_MCP_LEVEL_ASSISTANT`` semantics come from Maya's own
+    ``prefsUpdateAssistant`` in ``scripts/startup/updatePrefWndUI.mel``:
+    "Levels: 0 off, 1 read-only, 2 and 3 read-only plus scripting", applied
+    as ``serverEnabled = (level >= 1)``. When the variable is set it wins
+    over ``mcpServerEnabled``; an invalid value is ignored.
+    """
     if not assistant_supported:
         return ASSISTANT_UNSUPPORTED
-    if override is not None and override.value == "0":
-        return ASSISTANT_DISABLED
+    if override is not None:
+        return _ASSISTANT_LEVEL_STATE.get(int(override.value), ASSISTANT_ENABLED)
     enabled = _read_option_var(cmds_module, _ASSISTANT_SERVER_ENABLED)
     if enabled is None:
         # Autodesk's documented default for ``mcpServerEnabled`` is true.
-        return ASSISTANT_ENABLED
-    # Any nonzero ``ADSK_MAYA_MCP_LEVEL_ASSISTANT`` enables the Assistant
-    # regardless of the stored preference (documented override semantics).
-    if override is not None:
         return ASSISTANT_ENABLED
     return ASSISTANT_ENABLED if _to_flag(enabled, True) else ASSISTANT_DISABLED
 
