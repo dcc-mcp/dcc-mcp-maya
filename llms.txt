@@ -140,6 +140,13 @@ Shutdown safety nets (issue #186):
 * Public symbols: `ShutdownCoordinator`, `ProcessSentinel`, `DefensiveShutdownGuard`, `register_kmaya_exiting_hook`, `register_atexit_hook`, `write_process_sentinel`, `orphan_sentinels`, `ENV_KMAYA_EXITING_HOOK`, `ENV_ATEXIT_HOOK`, `ENV_PROCESS_SENTINEL`, `ENV_DEFENSIVE_DEL`.
 * Support matrix: `docs/guide/shutdown-matrix.md` (EN) / `docs/zh/guide/shutdown-matrix.md` (ZH).
 
+## Maya 2027 native MCP
+
+* Maya 2027.3+ ships the Autodesk Assistant MCP server and a third-party MCP bridge (`127.0.0.1:27210-27219/mcp`, bearer token, user-opened each session). DCC-MCP coexists; only Maya's main thread is shared.
+* Read-only typed tool: `maya_dev__native_mcp_status` (never opens the bridge, never reads the token). Maya 2020-2026 report `unsupported`.
+* Registry/context contract: `native_mcp_bridge`, `native_mcp_bridge_url`, `native_mcp_bridge_tool_level`, `native_mcp_bridge_token_mode`, `native_mcp_bridge_probed_at_unix`, `native_mcp_assistant`.
+* The bridge cannot open in `mayapy` ("MCP is not available in this session"). Guide: `docs/guide/maya-2027-native-mcp.md`.
+
 
 ---
 
@@ -200,6 +207,7 @@ Tool naming: `{skill_name.replace("-","_")}__{script_stem}` (e.g. `maya_scene__n
 | `DCC_MCP_MAYA_HOT_RELOAD` | `0` | `1`=watch skills for disk changes |
 | `DCC_MCP_MAYA_DEV_ROOTS` | — | Optional path-list of trusted roots for `maya-dev` project attachment |
 | `DCC_MCP_MAYA_AUTO_DISMISS_CRASH_DIALOG` | `0` | `1`=best-effort dismiss detected Maya Qt recovery dialogs after `affinity: main` tool calls |
+| `DCC_MCP_MAYA_NATIVE_MCP_REPORT` | `1` | `0`=stop probing the Maya 2027 native MCP bridge / publishing `native_mcp_*` keys |
 | `DCC_MCP_MAYA_DISABLE_EXECUTE_PYTHON` | `0` | `1`/`true`/`yes`/`on` — refuse `execute_python` (skills-first enforcement) |
 | `DCC_MCP_MAYA_DISABLE_EXECUTE_MEL` | `0` | Same tokens — refuse `execute_mel` only |
 | `DCC_MCP_MAYA_DISABLE_ARBITRARY_SCRIPT` | `0` | Same tokens — refuse **all code-bearing tools** (expressions, script nodes, raw Python/MEL, `write_module`, `introspect_eval`, `maya-dev` run/import/debug tools, `load_plugin`). Adapter-local policy, not a sandbox |
