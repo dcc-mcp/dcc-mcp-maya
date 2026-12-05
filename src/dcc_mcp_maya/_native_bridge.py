@@ -465,23 +465,38 @@ def _read_port_range(cmds_module: Any) -> Optional[Tuple[Optional[int], Optional
     start = _read_port_option(cmds_module, _BRIDGE_PORT_START)
     end = _read_port_option(cmds_module, _BRIDGE_PORT_END)
     default_start, default_end = _DEFAULT_PORT_RANGE
-    resolved_start = default_start if start is _MISSING else _to_port(start)
-    resolved_end = default_end if end is _MISSING else _to_port(end)
-    return (resolved_start, resolved_end)
+    return (
+        _resolve_port_endpoint(start, default_start),
+        _resolve_port_endpoint(end, default_end),
+    )
 
 
 def _read_port_option(cmds_module: Any, name: str) -> Any:
-    """Return the raw optionVar value, or :data:`_MISSING` when it is absent."""
+    """Return the raw optionVar value, or :data:`_MISSING` when it is absent.
+
+    Confirmed absence is ``_MISSING`` (the documented default applies).  A read
+    that raises *after* the key was found is ``None`` (unknown), so a transient
+    read failure is never misreported as the default.
+    """
     reader = getattr(cmds_module, "optionVar", None)
     if reader is None:
         return _MISSING
     try:
         if not reader(exists=name):
             return _MISSING
-        return reader(q=name)
     except Exception as exc:  # noqa: BLE001 - optionVars are optional
         logger.debug("native MCP probe: optionVar %s unavailable (%s)", name, exc)
         return _MISSING
+    try:
+        return reader(q=name)
+    except Exception as exc:  # noqa: BLE001 - present but unreadable
+        logger.debug("native MCP probe: optionVar %s unreadable (%s)", name, exc)
+        return None
+
+
+def _resolve_port_endpoint(value: Any, default: int) -> Optional[int]:
+    """Absent → documented default; present but unusable → unknown (``None``)."""
+    return default if value is _MISSING else _to_port(value)
 
 
 def _to_port(value: Any) -> Optional[int]:

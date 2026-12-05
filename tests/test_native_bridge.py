@@ -273,6 +273,21 @@ def test_corrupt_end_alone_is_unknown_while_missing_start_uses_default():
     assert state.port_range == (_native_bridge._DEFAULT_PORT_RANGE[0], None)
 
 
+def test_unreadable_present_option_var_is_unknown_not_default(monkeypatch):
+    """A key that exists but raises on read must not be reported as the default."""
+    cmds = FakeCmds(bridge_port=0, option_vars={"mcpBridgePortRangeStart": 28000})
+    original = cmds.optionVar
+
+    def flaky(**kwargs):
+        if kwargs.get("q") == "mcpBridgePortRangeStart":
+            raise RuntimeError("read failed")
+        return original(**kwargs)
+
+    cmds.optionVar = flaky
+    state = _probe(cmds=cmds)
+    assert state.port_range == (None, _native_bridge._DEFAULT_PORT_RANGE[1])
+
+
 def test_corrupt_assistant_flag_keeps_documented_default():
     state = _probe(cmds=FakeCmds(option_vars={"mcpServerEnabled": "invalid"}))
     assert state.assistant == _native_bridge.ASSISTANT_ENABLED

@@ -237,31 +237,54 @@ def test_thread_model_is_safe_under_concurrent_calls():
         # A long main-affinity job must not stop affinity=any work.
         started = threading.Event()
         release = threading.Event()
+        finished = threading.Event()
         def slow_job():
             started.set()
             release.wait(30)
+            finished.set()
             return {"success": True}
         job = threading.Thread(
             target=lambda: dispatcher.submit_callable(request_id="slow", task=slow_job,
                                                       affinity="main", timeout_ms=60000),
             daemon=True)
-        job.start()
-        while not started.is_set():
-            dispatcher.drain_queue(8)
-            time.sleep(0.0005)
         any_thread = {}
+        events = []
         def any_job():
             any_thread["id"] = threading.current_thread().ident
+            any_thread["slow_active"] = started.is_set() and not release.is_set()
+            # The decisive signal: did the UI thread still own slow_job?
+            any_thread["ran_while_slow_unfinished"] = not finished.is_set()
+            events.append("any_done")
             return {"success": True}
         holder = {}
         def submit_any():
+            started.wait(30)
             holder["r"] = dispatcher.submit_callable(request_id="any", task=any_job,
                                                       affinity="any", timeout_ms=20000)
+        # Start the any-affinity caller *before* the main thread blocks inside
+        # slow_job, so the measured completion happens while main is busy.
         caller = threading.Thread(target=submit_any, daemon=True)
+        caller.start()
+        job.start()
+        # One drain runs slow_job on the main thread and blocks *inside* it
+        # until the any-affinity caller (already waiting on `started`) has
+        # finished and released it. This mirrors a busy Maya UI thread.
+        def release_after_any():
+            caller.join(20)
+            release.set()
+        releaser = threading.Thread(target=release_after_any, daemon=True)
+        releaser.start()
         started_at = time.time()
-        caller.start(); caller.join(20)
+        while not finished.is_set():
+            dispatcher.drain_queue(8)
+            time.sleep(0.0005)
+            if time.time() - started_at > 30:
+                break
         any_latency = time.time() - started_at
-        release.set(); pump([job], 30)
+        any_done_before_release = "any_done" in events
+        any_while_busy = any_thread.get("slow_active") is True
+        ran_while_slow_unfinished = any_thread.get("ran_while_slow_unfinished") is True
+        release.set(); pump([job, releaser], 30)
 
         # Concurrent main-affinity fan-in: every call must land on the UI thread.
         storm_seen = []
@@ -289,6 +312,9 @@ def test_thread_model_is_safe_under_concurrent_calls():
             "all_success": all(o.get("success") for o in outcomes),
             "any_ran_off_main": any_thread.get("id") not in (None, MAIN),
             "any_completed_while_main_busy": bool(holder.get("r", {}).get("success")),
+            "any_completed_while_slow_job_active": any_while_busy,
+            "any_completed_before_release": any_done_before_release,
+            "any_ran_while_slow_unfinished": ran_while_slow_unfinished,
             "any_latency_s": round(any_latency, 3),
             "storm_all_on_main": all(t == MAIN for t in storm_seen) and len(storm_seen) == 12,
             "storm_all_success": all(r.get("success") for r in storm_results),
@@ -302,6 +328,9 @@ def test_thread_model_is_safe_under_concurrent_calls():
     assert result["all_success"] is True, result
     assert result["any_ran_off_main"] is True, result
     assert result["any_completed_while_main_busy"] is True, result
+    assert result["any_completed_while_slow_job_active"] is True, result
+    assert result["any_completed_before_release"] is True, result
+    assert result["any_ran_while_slow_unfinished"] is True, result
     assert result["any_latency_s"] < 1.0, result
     assert result["storm_all_on_main"] is True, result
     assert result["storm_all_success"] is True, result
