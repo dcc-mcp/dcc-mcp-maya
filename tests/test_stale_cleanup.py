@@ -25,7 +25,7 @@ from dcc_mcp_maya import _stale_cleanup
 @pytest.fixture()
 def registry(tmp_path: Path) -> Path:
     """Return a writable registry path inside ``tmp_path``."""
-    target = tmp_path / _stale_cleanup.REGISTRY_SUBDIR / _stale_cleanup.REGISTRY_FILE
+    target = tmp_path / "registry-live" / _stale_cleanup.REGISTRY_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
     return target
 
@@ -35,24 +35,22 @@ def _write_entries(path: Path, entries):
 
 
 class TestRegistryPath:
-    """``registry_path`` resolution."""
+    """``registry_path`` follows Core's registry location contract."""
 
-    def test_explicit_dir_takes_precedence(self, tmp_path):
+    def test_explicit_dir_is_the_registry_directory(self, tmp_path):
         result = _stale_cleanup.registry_path(str(tmp_path))
-        assert result == tmp_path / _stale_cleanup.REGISTRY_SUBDIR / _stale_cleanup.REGISTRY_FILE
+        assert result == tmp_path / _stale_cleanup.REGISTRY_FILE
 
-    def test_env_var_used_when_no_arg(self, tmp_path):
+    def test_env_var_is_the_registry_directory(self, tmp_path):
         with patch.dict(os.environ, {"DCC_MCP_REGISTRY_DIR": str(tmp_path)}):
             result = _stale_cleanup.registry_path()
-            assert result.parent.parent == tmp_path
+            assert result == tmp_path / _stale_cleanup.REGISTRY_FILE
 
-    def test_falls_back_to_tempdir(self):
-        env = os.environ.copy()
-        env.pop("DCC_MCP_REGISTRY_DIR", None)
-        with patch.dict(os.environ, env, clear=True):
-            result = _stale_cleanup.registry_path()
-            assert result.name == _stale_cleanup.REGISTRY_FILE
-            assert result.parent.name == _stale_cleanup.REGISTRY_SUBDIR
+    def test_defaults_to_the_shared_user_registry(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("DCC_MCP_REGISTRY_DIR", raising=False)
+        monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", str(tmp_path))
+        result = _stale_cleanup.registry_path()
+        assert result == tmp_path / ".dcc-mcp" / "registry-live" / _stale_cleanup.REGISTRY_FILE
 
 
 class TestPidAlive:
@@ -79,12 +77,12 @@ class TestCountStaleEntries:
 
     def test_unparseable_file_returns_zero(self, registry):
         registry.write_text("{not-json", encoding="utf-8")
-        alive, stale = _stale_cleanup.count_stale_entries(str(registry.parent.parent))
+        alive, stale = _stale_cleanup.count_stale_entries(str(registry.parent))
         assert (alive, stale) == (0, 0)
 
     def test_non_list_payload_returns_zero(self, registry):
         registry.write_text(json.dumps({"oops": True}), encoding="utf-8")
-        alive, stale = _stale_cleanup.count_stale_entries(str(registry.parent.parent))
+        alive, stale = _stale_cleanup.count_stale_entries(str(registry.parent))
         assert (alive, stale) == (0, 0)
 
     def test_mixed_alive_and_stale(self, registry):
@@ -100,13 +98,13 @@ class TestCountStaleEntries:
             ],
         )
         with patch.object(_stale_cleanup, "_pid_alive", side_effect=lambda p: p == os.getpid()):
-            alive, stale = _stale_cleanup.count_stale_entries(str(registry.parent.parent))
+            alive, stale = _stale_cleanup.count_stale_entries(str(registry.parent))
         assert alive == 1
         assert stale == 2
 
     def test_empty_list(self, registry):
         _write_entries(registry, [])
-        alive, stale = _stale_cleanup.count_stale_entries(str(registry.parent.parent))
+        alive, stale = _stale_cleanup.count_stale_entries(str(registry.parent))
         assert (alive, stale) == (0, 0)
 
 
@@ -117,7 +115,7 @@ class TestWarnIfTooManyStale:
         _write_entries(registry, [{"pid": 2**31 - 2}] * 5)
         with patch.object(_stale_cleanup, "_pid_alive", return_value=False):
             with caplog.at_level(logging.WARNING, logger=_stale_cleanup.__name__):
-                stale = _stale_cleanup.warn_if_too_many_stale(threshold=10, registry_dir=str(registry.parent.parent))
+                stale = _stale_cleanup.warn_if_too_many_stale(threshold=10, registry_dir=str(registry.parent))
         assert stale == 5
         assert caplog.messages == []
 
@@ -125,7 +123,7 @@ class TestWarnIfTooManyStale:
         _write_entries(registry, [{"pid": 2**31 - 2 - i} for i in range(15)])
         with patch.object(_stale_cleanup, "_pid_alive", return_value=False):
             with caplog.at_level(logging.WARNING, logger=_stale_cleanup.__name__):
-                stale = _stale_cleanup.warn_if_too_many_stale(threshold=10, registry_dir=str(registry.parent.parent))
+                stale = _stale_cleanup.warn_if_too_many_stale(threshold=10, registry_dir=str(registry.parent))
         assert stale == 15
         assert any("stale Maya instance" in m for m in caplog.messages)
 
@@ -137,6 +135,6 @@ class TestWarnIfTooManyStale:
     def test_real_pid_check_with_self(self, registry):
         """Smoke test: own PID counts as alive, large PID as stale."""
         _write_entries(registry, [{"pid": os.getpid()}, {"pid": 2**31 - 2}])
-        alive, stale = _stale_cleanup.count_stale_entries(str(registry.parent.parent))
+        alive, stale = _stale_cleanup.count_stale_entries(str(registry.parent))
         assert alive == 1
         assert stale == 1

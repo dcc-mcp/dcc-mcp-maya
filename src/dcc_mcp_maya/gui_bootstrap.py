@@ -52,11 +52,9 @@ def build_maya_launch_args(maya_executable: PathLike, *, bootstrap_module: Optio
 
 
 def _registry_directory(registry_base: Optional[PathLike] = None) -> Path:
-    from dcc_mcp_maya._stale_cleanup import registry_path
+    from dcc_mcp_core.install_lifecycle import default_registry_dir
 
-    if registry_base is not None:
-        return Path(registry_base).resolve()
-    return registry_path().resolve().parent
+    return Path(registry_base if registry_base is not None else default_registry_dir()).resolve()
 
 
 def launch_maya_gui(
@@ -81,11 +79,7 @@ def launch_maya_gui(
         if log_path is not None
         else Path(tempfile.gettempdir()) / "dcc-mcp-maya" / "gui-bootstrap-{}.jsonl".format(uuid.uuid4().hex)
     )
-    resolved_registry_base = (
-        Path(registry_base).resolve()
-        if registry_base is not None
-        else Path(os.environ.get("DCC_MCP_REGISTRY_DIR") or tempfile.gettempdir()).resolve()
-    )
+    resolved_registry_base = _registry_directory(registry_base)
     env = os.environ.copy()
     env[ENV_GUI_BOOTSTRAP_LOG] = os.fspath(resolved_log_path)
     env["DCC_MCP_REGISTRY_DIR"] = os.fspath(resolved_registry_base)
@@ -93,7 +87,7 @@ def launch_maya_gui(
     process = subprocess.Popen(launch_args, env=env)
     result = probe_gui_readiness(
         log_path=resolved_log_path,
-        registry_dir=_registry_directory(resolved_registry_base),
+        registry_dir=resolved_registry_base,
         maya_pid=process.pid,
         timeout_secs=timeout,
     )

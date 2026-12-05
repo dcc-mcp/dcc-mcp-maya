@@ -15,7 +15,7 @@
 #   .\tools\maya-sidecar-dual-http-test-win.ps1 -BaseUrl http://127.0.0.1:50968
 #
 # Environment:
-#   DCC_MCP_REGISTRY_DIR — override registry directory (default: %TEMP%\dcc-mcp-registry)
+#   DCC_MCP_REGISTRY_DIR — override registry directory (default: %USERPROFILE%\.dcc-mcp\registry-live)
 
 param(
     [string]$RegistryDir = "",
@@ -34,7 +34,7 @@ function Resolve-RegistryDir {
     param([string]$Override)
     if ($Override) { return $Override }
     if ($env:DCC_MCP_REGISTRY_DIR) { return $env:DCC_MCP_REGISTRY_DIR }
-    return Join-Path $env:TEMP "dcc-mcp-registry"
+    return Join-Path $env:USERPROFILE ".dcc-mcp\registry-live"
 }
 
 function Read-RegistryEntries {

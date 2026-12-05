@@ -21,8 +21,10 @@ param(
 $ErrorActionPreference = "Stop"
 
 $temp = $env:TEMP
+$shared = if ($env:DCC_MCP_REGISTRY_DIR) { $env:DCC_MCP_REGISTRY_DIR } else { Join-Path $env:USERPROFILE ".dcc-mcp\registry-live" }
 $paths = @(
-    @{Label = "GatewayRunner / Maya in-process (canonical)"; Path = "$temp\dcc-mcp-registry\services.json"}
+    @{Label = "Shared registry (canonical)"; Path = "$shared\services.json"}
+    @{Label = "Legacy temp registry (Core < 0.20.54)"; Path = "$temp\dcc-mcp-registry\services.json"}
     @{Label = "Sidecar default (split-brain, pre-fix)"; Path = "$temp\dcc-mcp\registry\services.json"}
 )
 
@@ -102,7 +104,7 @@ if ($Nuke) {
     }
     Write-Output ""
     Write-Output "Also wiping sentinel lock dirs..."
-    foreach ($lock_dir in @("$temp\dcc-mcp-registry\locks", "$temp\dcc-mcp\registry\locks")) {
+    foreach ($lock_dir in @("$shared\locks", "$temp\dcc-mcp-registry\locks", "$temp\dcc-mcp\registry\locks")) {
         if (Test-Path $lock_dir) {
             Get-ChildItem $lock_dir -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
             Write-Output "  cleared: $lock_dir"

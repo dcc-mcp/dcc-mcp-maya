@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if (-not $BaseUrl) {
-    $reg = Join-Path $env:TEMP "dcc-mcp-registry"
+    $reg = if ($env:DCC_MCP_REGISTRY_DIR) { $env:DCC_MCP_REGISTRY_DIR } else { Join-Path $env:USERPROFILE ".dcc-mcp\registry-live" }
     $entry = Get-Content (Join-Path $reg "services.json") -Raw | ConvertFrom-Json |
         Where-Object { $_.dcc_type -eq "maya" } | Select-Object -First 1
     if (-not $entry) { throw "No Maya in registry" }

@@ -281,6 +281,35 @@ def test_launch_maya_gui_passes_only_fixed_command_and_waits_for_target_registry
     assert captured["env"]["DCC_MCP_REGISTRY_DIR"] == str(registry_base.resolve())
 
 
+def test_launch_without_registry_override_targets_the_shared_user_registry(tmp_path, monkeypatch) -> None:
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    shared_registry = tmp_path / "home" / ".dcc-mcp" / "registry-live"
+    monkeypatch.delenv("DCC_MCP_REGISTRY_DIR", raising=False)
+    monkeypatch.setenv("USERPROFILE" if sys.platform == "win32" else "HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TEMP", str(tmp_path / "agent-temp"))
+    monkeypatch.setenv("TMP", str(tmp_path / "agent-temp"))
+    captured = {}
+
+    def fake_popen(args, *, env):
+        captured["env"] = env
+        record_bootstrap_stage(log_path, "bootstrap_complete", "succeeded")
+        shared_registry.mkdir(parents=True)
+        (shared_registry / "services.json").write_text(
+            json.dumps([{"instance_id": "maya-gui", "dcc_type": "maya", "pid": 4126}]),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(pid=4126)
+
+    monkeypatch.setattr("dcc_mcp_maya.gui_bootstrap.subprocess.Popen", fake_popen)
+
+    result = launch_maya_gui(maya_executable=maya_executable, log_path=log_path, timeout_secs=0.1)
+
+    assert result["ready"] is True
+    assert captured["env"]["DCC_MCP_REGISTRY_DIR"] == str(shared_registry.resolve())
+
+
 def test_cli_prints_one_json_diagnosis_and_uses_stable_not_ready_exit(monkeypatch, capsys) -> None:
     monkeypatch.setitem(
         main.__globals__,
@@ -305,9 +334,9 @@ def test_cli_prints_one_json_diagnosis_and_uses_stable_not_ready_exit(monkeypatc
 
 def test_cli_probe_without_explicit_registry_dir_uses_core_default(tmp_path, monkeypatch, capsys) -> None:
     log_path = tmp_path / "bootstrap.jsonl"
-    registry_dir = tmp_path / "dcc-mcp-registry"
+    registry_dir = tmp_path / "registry-live"
     registry_dir.mkdir()
-    monkeypatch.setenv("DCC_MCP_REGISTRY_DIR", str(tmp_path))
+    monkeypatch.setenv("DCC_MCP_REGISTRY_DIR", str(registry_dir))
     record_bootstrap_stage(log_path, "bootstrap_complete", "succeeded")
     (registry_dir / "services.json").write_text(
         json.dumps([{"instance_id": "maya-default", "dcc_type": "maya", "host_pid": 4125}]),
