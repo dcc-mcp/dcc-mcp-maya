@@ -428,9 +428,26 @@ def _read_port_range(cmds_module: Any) -> Optional[Tuple[int, int]]:
     end = _read_option_var(cmds_module, _BRIDGE_PORT_END)
     if start is None and end is None:
         return _DEFAULT_PORT_RANGE
-    resolved_start = int(start) if start else _DEFAULT_PORT_RANGE[0]
-    resolved_end = int(end) if end else _DEFAULT_PORT_RANGE[1]
+    resolved_start = _to_port(start, _DEFAULT_PORT_RANGE[0])
+    resolved_end = _to_port(end, _DEFAULT_PORT_RANGE[1])
     return (resolved_start, resolved_end)
+
+
+def _to_port(value: Any, fallback: int) -> int:
+    """Coerce a stored port optionVar, falling back on corrupt values."""
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return port if 0 < port <= 65535 else fallback
+
+
+def _to_flag(value: Any, fallback: bool) -> bool:
+    """Coerce a stored boolean optionVar; non-numeric values keep ``fallback``."""
+    try:
+        return bool(int(value))
+    except (TypeError, ValueError):
+        return fallback
 
 
 def _resolve_assistant(
@@ -446,7 +463,11 @@ def _resolve_assistant(
     if enabled is None:
         # Autodesk's documented default for ``mcpServerEnabled`` is true.
         return ASSISTANT_ENABLED
-    return ASSISTANT_ENABLED if int(enabled) else ASSISTANT_DISABLED
+    # Any nonzero ``ADSK_MAYA_MCP_LEVEL_ASSISTANT`` enables the Assistant
+    # regardless of the stored preference (documented override semantics).
+    if override is not None:
+        return ASSISTANT_ENABLED
+    return ASSISTANT_ENABLED if _to_flag(enabled, True) else ASSISTANT_DISABLED
 
 
 def _read_maya_version(cmds_module: Any) -> Optional[str]:

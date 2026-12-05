@@ -608,7 +608,11 @@ class MayaMcpServer(DccServerBase):
 
             self._native_mcp_binding = _native_mcp_reporter.install_registry_binding(self)
             if self._native_mcp_binding is not None:
-                _native_mcp_reporter.get_reporter().snapshot(refresh=True)
+                # Publish the (possibly off-main-thread) sample directly so the
+                # first registration does not depend on the reporter notifying
+                # from the main thread.
+                state = _native_mcp_reporter.get_reporter().snapshot(refresh=True)
+                self._native_mcp_binding.publish(_native_mcp_reporter.NativeMcpReporter.registry_update(state))
         except Exception as exc:  # noqa: BLE001 - never block startup
             logger.debug("[%s] native MCP metadata binding failed: %s", self._dcc_name, exc)
 

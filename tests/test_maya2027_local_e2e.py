@@ -77,6 +77,7 @@ def _run_in_mayapy(body: str, result_expr: str = "payload", timeout: float = 240
                 "DCC_MCP_MAYA_SIDECAR": "0",
                 "DCC_MCP_DISABLE_JOB_PERSISTENCE": "1",
                 "DCC_MCP_DISABLE_FILE_LOGGING": "1",
+                "DCC_MCP_MAYA_NATIVE_MCP_REPORT": "1",
             }
         )
         for name in ("ADSK_MAYA_MCP_LEVEL_BRIDGE", "ADSK_MAYA_MCP_LEVEL_ASSISTANT"):
@@ -95,10 +96,12 @@ def _run_in_mayapy(body: str, result_expr: str = "payload", timeout: float = 240
                 proc.kill()
                 proc.wait()
     text = output.decode("utf-8", errors="replace")
+    if proc.returncode != 0:
+        raise AssertionError("mayapy exited with {0}:\n{1}".format(proc.returncode, text[-4000:]))
     for line in reversed(text.splitlines()):
         if line.startswith(_MARKER):
             return json.loads(line[len(_MARKER) :])
-    raise AssertionError("mayapy produced no result (exit {0}):\n{1}".format(proc.returncode, text[-4000:]))
+    raise AssertionError("mayapy produced no result:\n{0}".format(text[-4000:]))
 
 
 def test_maya_2027_reports_version_and_native_commands():

@@ -216,6 +216,23 @@ def test_assistant_enabled_defaults_true_when_option_var_missing():
     assert state.assistant == _native_bridge.ASSISTANT_ENABLED
 
 
+def test_assistant_override_wins_over_stored_preference(monkeypatch):
+    monkeypatch.setenv(_native_bridge.ENV_LEVEL_ASSISTANT, "2")
+    state = _probe(cmds=FakeCmds(option_vars={"mcpServerEnabled": 0}))
+    assert state.assistant == _native_bridge.ASSISTANT_ENABLED
+
+
+def test_corrupt_port_option_var_falls_back_to_defaults():
+    option_vars = {"mcpBridgePortRangeStart": "invalid", "mcpBridgePortRangeEnd": "70000"}
+    state = _probe(cmds=FakeCmds(bridge_port=0, option_vars=option_vars))
+    assert state.port_range == _native_bridge._DEFAULT_PORT_RANGE
+
+
+def test_corrupt_assistant_flag_keeps_documented_default():
+    state = _probe(cmds=FakeCmds(option_vars={"mcpServerEnabled": "invalid"}))
+    assert state.assistant == _native_bridge.ASSISTANT_ENABLED
+
+
 # ---------------------------------------------------------------------------
 # Failure paths
 # ---------------------------------------------------------------------------
