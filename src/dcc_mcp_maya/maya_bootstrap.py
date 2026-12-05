@@ -54,6 +54,8 @@ def _install_signal_handlers() -> None:
 def main() -> Any:
     """Start the Maya MCP server and drive its host dispatcher."""
     is_background = _maya_is_background()
+    if is_background and "DCC_MCP_INSTANCE_TYPE" not in os.environ:
+        os.environ.setdefault("DCC_MCP_MAYA_INSTANCE_TYPE", "standalone")
     startup = resolve_plugin_host_startup(is_background)
     install_plugin_host_startup(startup)
     handle = start_server(host_dispatcher=startup.dispatcher, **_server_kwargs())
