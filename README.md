@@ -416,8 +416,9 @@ external CLI/gateway versions. The module assembler resolves
 `dcc-mcp-core` from the declared PyPI dependency range (latest compatible
 release, falling back to the declared minimum if PyPI is unreachable);
 `embedded_core_version` records the exact version verified in the archive,
-not a fixed pin. Maya 2022 / Python 3.7 builds keep Python 3.7-compatible
-wheels through 2026-12-31.
+not a fixed pin. On Windows and Linux, the Maya 2022 / Python 3.7 module
+keeps Python 3.7-compatible wheels through 2026-12-31, provided a matching
+cp37 wheel is available; macOS packages exclude Maya 2022.
 Clean-machine verification:
 
 ```bash

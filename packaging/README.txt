@@ -18,8 +18,9 @@ bundled_server_version. embedded_core_version may be older than the CLI or
 gateway version; it records the exact dcc-mcp-core version verified in the
 archive, resolved from the declared PyPI dependency range (latest compatible
 release, falling back to the declared minimum if PyPI is unreachable).
-Maya 2022 / Python 3.7 builds keep Python 3.7-compatible wheels through
-2026-12-31.
+On Windows and Linux, the Maya 2022 / Python 3.7 module keeps Python
+3.7-compatible wheels through 2026-12-31, provided a matching cp37 wheel
+is available; macOS packages exclude Maya 2022.
 
 Installation
 ------------
