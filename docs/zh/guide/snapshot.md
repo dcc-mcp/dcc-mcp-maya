@@ -14,36 +14,21 @@
 ## 参数
 
 | 参数 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `width` | int | `960` | 图像宽度（像素） |
-| `height` | int | `540` | 图像高度（像素） |
-| `camera` | str | _(活动摄像机)_ | 渲染摄像机（如 `"persp"`、`"top"`） |
-| `display_mode` | str | `"smoothShaded"` | 显示模式：`smoothShaded`、`wireframe`、`flatShaded` |
+|-----------|------|---------|-------------|
+| `width` | integer | `1920` | 请求宽度，1–8192 像素 |
+| `height` | integer | `1080` | 请求高度，1–8192 像素 |
+| `frame` | number | 当前帧 | 要捕获的帧 |
+| `percent` | integer | `100` | 分辨率百分比，1–100 |
+
+工具优先选择获得焦点的模型面板；否则选择可见面板或第一个模型面板。捕获前请聚焦目标模型面板。工具不接受摄像机或显示模式参数。
 
 ## 使用示例
 
-### 通过 MCP 宿主（自然语言）
-
-> **"截取场景截图"**
->
-> **"以 1920×1080 分辨率截取正视图"**
->
-> **"用 persp 摄像机展示当前场景效果"**
+请 Agent 捕获当前视口，或通过 MCP 工具接口将上述参数传给 `maya_render__playblast`。
 
 ## 返回值
 
-工具返回 JSON 对象：
-
-```json
-{
-  "image": "iVBORw0KGgoAAAANSUhEUgA...",
-  "width": 960,
-  "height": 540,
-  "camera": "persp",
-  "format": "png",
-  "encoding": "base64"
-}
-```
+成功时，`result["context"]["image"]` 包含 base64 编码的 PNG。`context` 还包含 `frame`、`width`、`height`、`off_screen`、`model_panel`、`viewport_renderer` 和 `visible_model_panels`。宽高是限制在允许范围内的请求值；`percent` 会影响捕获分辨率。捕获前检查或图像验证失败时可能返回错误。
 
 ## 硬件截图 vs 完整渲染
 

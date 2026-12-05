@@ -4,47 +4,27 @@
 
 ## 工具：`maya_render__playblast`
 
-将活动（或指定）Maya 视口捕获为 base64 编码的 PNG。
+将选定的 Maya 模型面板捕获为 base64 编码的 PNG。工具优先选择获得焦点的模型面板；否则选择可见面板或第一个模型面板。它不接受摄像机或显示模式参数。
 
 ### 参数
 
 | 名称 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `width` | int | `960` | 输出图像宽度（像素） |
-| `height` | int | `540` | 输出图像高度（像素） |
-| `camera` | str | _(活动视口摄像机)_ | 摄像机名称，如 `"persp"`、`"front"`、`"top"` |
-| `display_mode` | str | `"smoothShaded"` | 视口显示模式 |
-
-**display_mode 可选值：**
-
-| 值 | 说明 |
-|----|------|
-| `smoothShaded` | 平滑着色（带贴图） |
-| `flatShaded` | 平面着色多边形 |
-| `wireframe` | 仅线框 |
-| `boundingBox` | 包围盒显示 |
+|------|------|---------|-------------|
+| `width` | integer | `1920` | 请求宽度，1–8192 像素 |
+| `height` | integer | `1080` | 请求高度，1–8192 像素 |
+| `frame` | number | 当前帧 | 要捕获的帧 |
+| `percent` | integer | `100` | 分辨率百分比，1–100 |
 
 ### 返回值
 
-```json
-{
-  "image": "iVBORw0KGgoAAAANSUhEUgAAA...",
-  "width": 960,
-  "height": 540,
-  "camera": "persp",
-  "format": "png",
-  "encoding": "base64"
-}
-```
+成功时，工具结果的 `context` 包含 `image`（base64 PNG）、`frame`、`width`、`height`、`off_screen`、`model_panel`、`viewport_renderer` 和 `visible_model_panels`。宽高是限制在允许范围内的请求值；`percent` 会影响捕获分辨率。捕获前检查或图像验证失败时可能返回错误。
 
 ### 解码图像
 
 ```python
 import base64
 
-image_b64 = result["image"]
-image_bytes = base64.b64decode(image_b64)
-
+image_bytes = base64.b64decode(result["context"]["image"])
 with open("snapshot.png", "wb") as f:
     f.write(image_bytes)
 ```
@@ -55,14 +35,18 @@ with open("snapshot.png", "wb") as f:
 
 ### 返回值
 
+以下是成功结果的节选：
+
 ```json
 {
-  "renderer": "arnold",
-  "width": 1920,
-  "height": 1080,
-  "start_frame": 1,
-  "end_frame": 120,
-  "image_format": "exr",
-  "output_path": "/renders/my_scene"
+  "context": {
+    "renderer": "arnold",
+    "width": 1920,
+    "height": 1080,
+    "start_frame": 1,
+    "end_frame": 120,
+    "image_format": "exr",
+    "output_path": "/renders/my_scene"
+  }
 }
 ```

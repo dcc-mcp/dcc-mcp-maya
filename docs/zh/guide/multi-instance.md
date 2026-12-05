@@ -97,13 +97,7 @@ Sidecar 模式下 Maya 实例本来就不承担 gateway 角色；它们确保独
 
 ### 「Maya 崩溃后注册表里有僵尸条目」
 
-网关的心跳大约 30 秒内会清理掉死 backend。要立即清干净：
-
-```bash
-# 删除注册表目录（下次启动会自动重建）
-python -c "from dcc_mcp_core import get_config_dir; import shutil, os; \
-           shutil.rmtree(os.path.join(get_config_dir(), 'registry'), ignore_errors=True)"
-```
+检查受影响实例实际使用的 `DCC_MCP_REGISTRY_DIR`，确定过期条目。Gateway 的存活检查可以清除失效条目，但任意读取注册表并不保证完成清理。如果条目仍然存在，请保留诊断证据。不要删除共享注册表目录或其他实例的记录和锁文件。清理细节见[独立模式](standalone.md)。
 
 ### 「一个实例跑 full 模式，另一个跑 minimal」
 
