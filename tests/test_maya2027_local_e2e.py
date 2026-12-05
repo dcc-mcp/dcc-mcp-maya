@@ -183,5 +183,131 @@ def test_adapter_server_publishes_version_and_native_contract():
     assert result["snapshot_native"]["native_mcp_assistant"] in ("enabled", "disabled")
 
 
+def test_thread_model_is_safe_under_concurrent_calls():
+    """Main-affinity work stays on the UI thread and never starves callers.
+
+    Mirrors a Maya GUI session: one owner thread pumps the dispatcher while
+    worker threads submit work, exactly like the idle-event scriptJob.
+    """
+    result = _run_in_mayapy(
+        """
+        import os, threading, time
+        import maya.cmds as cmds
+        import dcc_mcp_maya
+        from dcc_mcp_maya import _executor, _native_bridge
+        from dcc_mcp_maya.dispatcher import MayaUiDispatcher
+
+        MAIN = threading.main_thread().ident
+        dispatcher = MayaUiDispatcher()
+        server = dcc_mcp_maya.MayaMcpServer(port=0, gateway_port=0, enable_gateway_failover=False,
+                                            host_dispatcher=dispatcher)
+        server.register_builtin_actions(minimal=True)
+        server.start()
+        script_path = os.path.join(os.path.dirname(dcc_mcp_maya.__file__),
+                                   "skills", "maya-scene", "scripts", "get_session_info.py")
+
+        def pump(workers, timeout=120):
+            deadline = time.time() + timeout
+            while any(w.is_alive() for w in workers):
+                dispatcher.drain_queue(8)
+                if time.time() > deadline:
+                    raise TimeoutError("workers stalled")
+                time.sleep(0.0005)
+
+        seen = []
+        original = _executor._run_main_affinity_skill_script
+        def checked(path, params):
+            seen.append(threading.current_thread().ident)
+            return original(path, params)
+        _executor._run_main_affinity_skill_script = checked
+        try:
+            outcomes = []
+            workers = []
+            for _ in range(6):
+                worker = threading.Thread(
+                    target=lambda: outcomes.append(
+                        _executor.execute_in_process(server, script_path, {}, "e2e_session")),
+                    daemon=True)
+                workers.append(worker)
+                worker.start()
+                pump([worker], 60)
+        finally:
+            _executor._run_main_affinity_skill_script = original
+
+        # A long main-affinity job must not stop affinity=any work.
+        started = threading.Event()
+        release = threading.Event()
+        def slow_job():
+            started.set()
+            release.wait(30)
+            return {"success": True}
+        job = threading.Thread(
+            target=lambda: dispatcher.submit_callable(request_id="slow", task=slow_job,
+                                                      affinity="main", timeout_ms=60000),
+            daemon=True)
+        job.start()
+        while not started.is_set():
+            dispatcher.drain_queue(8)
+            time.sleep(0.0005)
+        any_thread = {}
+        def any_job():
+            any_thread["id"] = threading.current_thread().ident
+            return {"success": True}
+        holder = {}
+        def submit_any():
+            holder["r"] = dispatcher.submit_callable(request_id="any", task=any_job,
+                                                      affinity="any", timeout_ms=20000)
+        caller = threading.Thread(target=submit_any, daemon=True)
+        started_at = time.time()
+        caller.start(); caller.join(20)
+        any_latency = time.time() - started_at
+        release.set(); pump([job], 30)
+
+        # Concurrent main-affinity fan-in: every call must land on the UI thread.
+        storm_seen = []
+        def checked_storm(path, params):
+            storm_seen.append(threading.current_thread().ident)
+            return original(path, params)
+        _executor._run_main_affinity_skill_script = checked_storm
+        storm_results = []
+        try:
+            workers = [threading.Thread(
+                target=lambda i=i: storm_results.append(
+                    _executor.execute_in_process(server, script_path, {}, "storm_%d" % i)),
+                daemon=True) for i in range(12)]
+            for w in workers:
+                w.start()
+            pump(workers, 180)
+        finally:
+            _executor._run_main_affinity_skill_script = original
+
+        probe_start = time.perf_counter()
+        state = _native_bridge.probe_native_mcp_bridge()
+        probe_ms = (time.perf_counter() - probe_start) * 1000
+        payload = {
+            "all_on_main": all(t == MAIN for t in seen) and len(seen) == 6,
+            "all_success": all(o.get("success") for o in outcomes),
+            "any_ran_off_main": any_thread.get("id") not in (None, MAIN),
+            "any_completed_while_main_busy": bool(holder.get("r", {}).get("success")),
+            "any_latency_s": round(any_latency, 3),
+            "storm_all_on_main": all(t == MAIN for t in storm_seen) and len(storm_seen) == 12,
+            "storm_all_success": all(r.get("success") for r in storm_results),
+            "probe_ms": round(probe_ms, 2),
+            "probe_bridge": state.bridge,
+        }
+        server.stop()
+        """
+    )
+    assert result["all_on_main"] is True, result
+    assert result["all_success"] is True, result
+    assert result["any_ran_off_main"] is True, result
+    assert result["any_completed_while_main_busy"] is True, result
+    assert result["any_latency_s"] < 1.0, result
+    assert result["storm_all_on_main"] is True, result
+    assert result["storm_all_success"] is True, result
+    assert result["probe_bridge"] == "stopped", result
+    assert result["probe_ms"] < 50.0, result
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-m", "e2e", "-v"]))
