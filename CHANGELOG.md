@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.9.47](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.46...v0.9.47) (2026-12-05)
+
+
+### Bug Fixes
+
+* preserve public Arnold texture bindings ([6af93a1](https://github.com/dcc-mcp/dcc-mcp-maya/commit/6af93a18f384865d7ffc4719d9622e0196cc7b4c))
+* resolve registry dir through Core ([#631](https://github.com/dcc-mcp/dcc-mcp-maya/issues/631)) ([58b811e](https://github.com/dcc-mcp/dcc-mcp-maya/commit/58b811ed0e5cb799f4683e959696bb0168e7e730))
+* verify Maya setup against the selected release ([8db2942](https://github.com/dcc-mcp/dcc-mcp-maya/commit/8db294250feaa9d483cd93581800c52a7897fd2e))
+* verify the declared Core floor in Maya 2022 CI ([bb71bd6](https://github.com/dcc-mcp/dcc-mcp-maya/commit/bb71bd6bee89c416a2fdc3d98c564c8f975e4ff3))
+
+
+### Documentation
+
+* clarify CLI upgrades and routing ([71c12c7](https://github.com/dcc-mcp/dcc-mcp-maya/commit/71c12c7df0dbb1fc1e15a8823beeefd25a57cd3e))
+* make dccmcp CLI the standard install path ([#628](https://github.com/dcc-mcp/dcc-mcp-maya/issues/628)) ([1fe96ed](https://github.com/dcc-mcp/dcc-mcp-maya/commit/1fe96ed80f4ff2462083c8c554f39dd34ab1581c))
+* refresh Maya agent CLI guidance ([0f30c12](https://github.com/dcc-mcp/dcc-mcp-maya/commit/0f30c1205c3be5783b68a1d6a5e7ae469c2531db))
+
 ## [0.9.46](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.45...v0.9.46) (2026-12-02)
 
 
