@@ -155,14 +155,41 @@ reuses the last sample.
 
 Where the keys appear:
 
-- **`GET /v1/context`** of the in-process Maya server — in every mode. In
-  sidecar mode this is the row's `discovery_mcp_url`.
-- **FileRegistry row metadata** — when the in-process server owns the row
-  (sidecar disabled, `DCC_MCP_MAYA_SIDECAR=0`). With dcc-mcp-core 0.22.x the
-  per-DCC sidecar row is written by the Rust sidecar, which has no adapter
-  metadata input, so the sidecar row does not carry these keys yet.
+- **`maya_dev__native_mcp_status`** — under `context.metadata`, in every mode.
+- **`scene://current`** — the in-process server's MCP resource carries the
+  adapter's full context snapshot, including these keys.
+- **FileRegistry row metadata** — only when the in-process server writes its
+  own row. The adapter stages the keys into `instance_metadata` and pushes
+  them with `update_gateway_metadata`, but in the default GUI setup the row
+  is written by the Rust per-DCC sidecar. dcc-mcp-core 0.22.x has no
+  adapter → sidecar metadata channel, so that row carries no `native_mcp_*`
+  keys (confirmed on Maya 2027.3). Gateway linkage of the native bridge to a
+  Maya instance needs that channel in dcc-mcp-core first.
+
+`GET /v1/context` does not carry the keys: dcc-mcp-core serializes a fixed
+schema (`scene`, `version`, `dcc`, `display_name`, `documents`, counts) and
+drops adapter fields. A missing channel is not an error; the adapter logs at
+debug level only.
 
 Set `DCC_MCP_MAYA_NATIVE_MCP_REPORT=0` to stop probing and publishing.
+
+## GUI coexistence results (Maya 2027.3)
+
+Measured in an isolated interactive session running this adapter, with
+calls through the gateway and the native bridge opened by the user flow:
+
+- With the bridge serving on port 27210, 12 concurrent `affinity: main`
+  gateway calls all succeeded (slowest 0.30 s).
+- The bridge kept answering unauthenticated requests with `401` during those
+  calls, and in about 2 ms while a DCC-MCP call held the main thread.
+- The probe reported `serving` with the URL while the bridge was open, then
+  `stopped` without a URL after it closed. DCC-MCP calls worked in both
+  states.
+- The bridge's open-confirmation dialog appeared normally with the plug-in
+  loaded; the adapter's dialog guards do not intercept native dialogs.
+
+Not exercised: authenticated bridge tool calls (only the user can copy the
+token) and the Assistant chat UI.
 
 ## Known limitations
 
@@ -174,21 +201,32 @@ Set `DCC_MCP_MAYA_NATIVE_MCP_REPORT=0` to stop probing and publishing.
   the probe reports `stopped`.
 - **No automatic opening.** Autodesk designed the bridge to be enabled by
   the user each session; DCC-MCP does not offer a way to open it.
+- **Registry row has no `native_mcp_*` keys in sidecar mode.** See
+  [Registry metadata contract](#registry-metadata-contract); this needs an
+  adapter → sidecar metadata channel in dcc-mcp-core.
+- **The sidecar route runs `affinity: any` tools on the main thread.** In the
+  default GUI setup, gateway calls reach Maya through the sidecar's
+  `qtserver://` dispatcher, which dcc-mcp-core runs on Maya's main thread.
+  An `affinity: any` tool therefore waits for a running main-thread call:
+  5.0 s behind a 6 s call in the test above. Through the in-process route
+  (the row's `discovery_mcp_url`), the same tool finished in 0.23 s while the
+  main thread was blocked. The fix belongs in dcc-mcp-core.
+- **Trust Center prompts for untrusted plug-in paths.** Maya 2027 asks before
+  loading a plug-in from a location outside the Trust Center allow list. Add
+  the adapter's plug-in directory under *Preferences → Security → Trusted
+  locations* for unattended starts.
 - **Instance version in sidecar mode.** dcc-mcp-core 0.22.x writes
   `version: null` for sidecar rows, so `dcc-mcp-cli list` shows
   `maya@unknown-…`. The adapter passes Maya's version to the sidecar as
   `--app-version` / `DCC_MCP_APP_VERSION`; the row shows it once the
   installed `dcc-mcp-server` supports that flag (core release after 0.22.2).
-- **GUI coexistence is not yet verified end to end.** The probe, typed tool,
-  and standalone E2E suite pass on Maya 2027.3; running the native bridge
-  and DCC-MCP together in one interactive session has not been verified.
 
 ## Verification status
 
 | Maya | Native MCP | DCC-MCP status |
 |------|------------|----------------|
 | 2020–2026 | none | CI (2022–2025, `tahv/mayapy`) |
-| 2027.3 | Assistant + bridge | Locally verified: unit tests and `mayapy` standalone E2E pass; GUI coexistence not verified. No public 2027 CI image. |
+| 2027.3 | Assistant + bridge | Locally verified: unit tests, `mayapy` standalone E2E, and GUI coexistence with the bridge in an isolated session. No public 2027 CI image. |
 
 Run the local Maya 2027 checks with:
 

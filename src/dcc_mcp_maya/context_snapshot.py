@@ -283,10 +283,11 @@ def _attach_native_mcp_status(
 ) -> None:
     """Merge the ``native_mcp_*`` contract keys into a snapshot (Maya 2027+).
 
-    The keys are the same ones published to the registry, so a gateway that
-    reads ``GET /v1/context`` from this instance sees the native bridge
-    exactly as the FileRegistry row reports it.  No-ops on Maya 2020–2026
-    (the probe returns ``unsupported`` without logging).
+    The keys are the same ones published to the registry, so consumers of
+    this snapshot (the ``scene://current`` resource and post-tool context)
+    see the native bridge exactly as the FileRegistry row reports it.  Core's
+    ``GET /v1/context`` uses a fixed schema and does not forward them.
+    On Maya 2020–2026 the probe reports ``unsupported`` without logging.
     """
     try:
         if provider is None:

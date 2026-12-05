@@ -150,13 +150,36 @@ snapshot、context snapshot）按需探测，最多每 5 秒一次，且在主�
 
 键出现的位置：
 
-- **进程内 Maya 服务的 `GET /v1/context`**：所有模式都有。sidecar 模式下即
-  该行的 `discovery_mcp_url`。
-- **FileRegistry 行 metadata**：进程内服务拥有该行时（禁用 sidecar，
-  `DCC_MCP_MAYA_SIDECAR=0`）。dcc-mcp-core 0.22.x 中 per-DCC sidecar 行由
-  Rust sidecar 写入，没有适配器 metadata 输入，因此 sidecar 行暂不携带这些键。
+- **`maya_dev__native_mcp_status`**：结果的 `context.metadata`，所有模式都有。
+- **`scene://current`**：进程内服务的 MCP 资源携带适配器完整的 context
+  snapshot，其中包含这些键。
+- **FileRegistry 行 metadata**：仅当进程内服务自己写注册行时才有。适配器会把
+  键写入 `instance_metadata` 并通过 `update_gateway_metadata` 推送，但默认 GUI
+  配置下注册行由 Rust per-DCC sidecar 写入。dcc-mcp-core 0.22.x 没有
+  适配器 → sidecar 的 metadata 通道，因此该行不含 `native_mcp_*` 键（已在
+  Maya 2027.3 上确认）。gateway 要把原生 bridge 关联到 Maya 实例，需要
+  dcc-mcp-core 先提供该通道。
+
+`GET /v1/context` 不携带这些键：dcc-mcp-core 按固定 schema（`scene`、
+`version`、`dcc`、`display_name`、`documents` 和计数）序列化，丢弃适配器字段。
+通道缺失不算错误，适配器只记录 debug 日志。
 
 设置 `DCC_MCP_MAYA_NATIVE_MCP_REPORT=0` 可停止探测与发布。
+
+## GUI 共存实测（Maya 2027.3）
+
+在隔离的交互式会话中运行本适配器，经 gateway 调用，原生 bridge 按用户流程打开：
+
+- bridge 在 27210 端口服务期间，12 个并发的 `affinity: main` gateway 调用全部
+  成功（最慢 0.30 s）。
+- 这些调用期间 bridge 对未鉴权请求持续返回 `401`；DCC-MCP 调用占住主线程时，
+  bridge 约 2 ms 返回。
+- bridge 打开时探测结果为 `serving` 并带 URL；关闭后为 `stopped` 且不带 URL。
+  两种状态下 DCC-MCP 调用均正常。
+- 加载插件后 bridge 的打开确认对话框正常出现；适配器的对话框防护不会拦截原生
+  对话框。
+
+未覆盖：带鉴权的 bridge 工具调用（token 只能由用户复制）和 Assistant 聊天界面。
 
 ## 已知限制
 
@@ -166,19 +189,29 @@ snapshot、context snapshot）按需探测，最多每 5 秒一次，且在主�
   原生服务需要交互式 Maya GUI。`mayapy` 中探测结果为 `stopped`。
 - **不提供自动开启。** Autodesk 设计为每次会话由用户主动开启，DCC-MCP 不提供
   开启方式。
+- **sidecar 模式下注册行没有 `native_mcp_*` 键。** 见
+  [注册表 metadata 契约](#注册表-metadata-契约)；需要 dcc-mcp-core 提供
+  适配器 → sidecar 的 metadata 通道。
+- **sidecar 路由在主线程执行 `affinity: any` 工具。** 默认 GUI 配置下，gateway
+  调用经 sidecar 的 `qtserver://` 分发器进入 Maya，而 dcc-mcp-core 在 Maya 主线程
+  上运行该分发器。因此 `affinity: any` 工具要等正在执行的主线程调用结束：上面的
+  测试中排在一个 6 s 调用之后，耗时 5.0 s。经进程内路由（注册行的
+  `discovery_mcp_url`），同一工具在主线程被占用时 0.23 s 完成。修复应在
+  dcc-mcp-core 中进行。
+- **Trust Center 会拦截不受信任路径的插件。** Maya 2027 从 Trust Center 允许列表
+  以外的位置加载插件前会弹窗确认。无人值守启动时，请在
+  *首选项 → 安全 → 受信任位置* 中加入适配器的插件目录。
 - **sidecar 模式下的实例版本。** dcc-mcp-core 0.22.x 写入的 sidecar 行
   `version` 为 null，`dcc-mcp-cli list` 显示 `maya@unknown-…`。适配器会通过
   `--app-version` / `DCC_MCP_APP_VERSION` 把 Maya 版本传给 sidecar，待安装的
   `dcc-mcp-server` 支持该参数（0.22.2 之后的 core 版本）后即可显示。
-- **GUI 共存尚未端到端验证。** 探测、typed 工具和 standalone E2E 已在
-  Maya 2027.3 上通过；在同一交互式会话中同时运行原生 bridge 与 DCC-MCP 尚未验证。
 
 ## 验证状态
 
 | Maya | 原生 MCP | DCC-MCP 状态 |
 |------|----------|--------------|
 | 2020–2026 | 无 | CI（2022–2025，`tahv/mayapy`） |
-| 2027.3 | Assistant + bridge | 本地已验证：单测与 `mayapy` standalone E2E 通过；GUI 共存未验证。暂无公开的 2027 CI 镜像。 |
+| 2027.3 | Assistant + bridge | 本地已验证：单测、`mayapy` standalone E2E，以及隔离会话中与 bridge 的 GUI 共存。暂无公开的 2027 CI 镜像。 |
 
 本地运行 Maya 2027 检查：
 

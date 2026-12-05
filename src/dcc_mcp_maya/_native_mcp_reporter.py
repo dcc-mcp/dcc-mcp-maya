@@ -209,9 +209,9 @@ class NativeMcpRegistryBinding:
       the next heartbeat; empty values clear keys.
 
     Per-DCC sidecar rows are written by the Rust sidecar process, which has
-    no adapter metadata input in core 0.22.x, so in sidecar mode the same
-    keys are reachable through the in-process ``GET /v1/context`` endpoint
-    (the row's ``discovery_mcp_url``) instead.
+    no adapter metadata input in core 0.22.x, so in sidecar mode the keys do
+    not reach the row; they remain visible through the typed status tool and
+    the ``scene://current`` resource.
     """
 
     def __init__(self, server: Any, reporter: NativeMcpReporter) -> None:
