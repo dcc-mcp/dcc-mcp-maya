@@ -23,13 +23,14 @@ import json
 import logging
 import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Optional, Tuple
 
+# Import third-party modules
+from dcc_mcp_core.install_lifecycle import default_registry_dir
+
 logger = logging.getLogger(__name__)
 
-REGISTRY_SUBDIR = "dcc-mcp-registry"
 REGISTRY_FILE = "services.json"
 DEFAULT_STALE_THRESHOLD = 10
 
@@ -37,15 +38,12 @@ DEFAULT_STALE_THRESHOLD = 10
 def registry_path(registry_dir: Optional[str] = None) -> Path:
     """Return the absolute path of the FileRegistry ``services.json``.
 
-    Resolution order matches the Rust core:
-
-    1. Explicit ``registry_dir`` argument (treated as the parent of
-       ``dcc-mcp-registry/``).
-    2. ``DCC_MCP_REGISTRY_DIR`` environment variable.
-    3. The OS temp directory (``tempfile.gettempdir()``).
+    ``registry_dir`` is the registry directory itself. When omitted, Core's
+    :func:`dcc_mcp_core.install_lifecycle.default_registry_dir` resolves it
+    (``DCC_MCP_REGISTRY_DIR``, else ``~/.dcc-mcp/registry-live``), so this
+    diagnostic reads the same file as the gateway and the CLI.
     """
-    base = registry_dir or os.environ.get("DCC_MCP_REGISTRY_DIR") or tempfile.gettempdir()
-    return Path(base) / REGISTRY_SUBDIR / REGISTRY_FILE
+    return Path(registry_dir or default_registry_dir()) / REGISTRY_FILE
 
 
 def _pid_alive(pid: int) -> bool:

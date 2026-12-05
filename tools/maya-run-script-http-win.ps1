@@ -28,7 +28,7 @@ function Resolve-RegistryDir {
     param([string]$Override)
     if ($Override) { return $Override }
     if ($env:DCC_MCP_REGISTRY_DIR) { return $env:DCC_MCP_REGISTRY_DIR }
-    return Join-Path $env:TEMP "dcc-mcp-registry"
+    return Join-Path $env:USERPROFILE ".dcc-mcp\registry-live"
 }
 
 function Read-MayaRestBases {

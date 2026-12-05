@@ -97,10 +97,9 @@ ENV_PROCESS_SENTINEL = "DCC_MCP_MAYA_PROCESS_SENTINEL"
 #: fixtures only.
 ENV_DEFENSIVE_DEL = "DCC_MCP_MAYA_DEFENSIVE_DEL"
 
-#: Directory inside the configured registry dir where process sentinels
-#: live.  Matches the ``dcc-mcp-registry`` layout already produced by
-#: the Rust core so sweepers can discover sentinels next to their
-#: ``services.json`` row.
+#: Maya-private directory for process sentinels.  Only Maya's own crash
+#: sweeper reads it; Core's shared FileRegistry keeps its own sentinel
+#: locks, so this layout is not part of the registry location contract.
 SENTINEL_SUBDIR = "dcc-mcp-registry/sentinels"
 
 
@@ -275,7 +274,7 @@ def unregister_atexit_hook(hook: Optional[Callable[[], None]]) -> bool:
 def _sentinel_dir(registry_dir: Optional[str] = None) -> Path:
     """Return the absolute directory where sentinels live.
 
-    Resolution matches :func:`dcc_mcp_maya._stale_cleanup.registry_path`:
+    Maya-private resolution, independent of Core's registry location:
 
     1. Explicit ``registry_dir`` argument.
     2. ``DCC_MCP_REGISTRY_DIR`` env var.
@@ -564,9 +563,8 @@ class ShutdownCoordinator:
             filename.  When omitted the sentinel is tagged with the
             string ``"unknown"``.
         registry_dir:
-            Explicit registry directory for the sentinel file.  When
-            omitted follows the same resolution as
-            :func:`dcc_mcp_maya._stale_cleanup.registry_path`.
+            Explicit base directory for the sentinel file.  When
+            omitted follows :func:`_sentinel_dir`.
         """
         with self._lock:
             if self._installed:
