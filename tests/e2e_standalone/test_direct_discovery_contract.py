@@ -12,10 +12,10 @@ Covers four invariants required across Linux (2022-2025) and Windows (2024-2027)
 
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -90,9 +90,7 @@ def _resolve_direct_discovery_url(entry: dict) -> str:
     if isinstance(discovery, str) and discovery.strip():
         return discovery.strip()
     if meta.get("dcc_mcp_role") == "per-dcc-sidecar":
-        raise RuntimeError(
-            "dispatch-only sidecar without discovery_mcp_url; cannot confuse with zero hits"
-        )
+        raise RuntimeError("dispatch-only sidecar without discovery_mcp_url; cannot confuse with zero hits")
     return f"http://{entry['host']}:{entry['port']}/mcp"
 
 
