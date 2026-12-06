@@ -148,23 +148,29 @@ prefix so other vendors' native MCP servers can reuse the contract.
 
 No key carries the token or anything derived from it.
 
-There is no event for bridge state changes, so the adapter samples at the
-refresh points it already has (registration, capability snapshot, context
-snapshot), at most once per 5 s, on the main thread. Off the main thread it
-reuses the last sample.
+Maya has no bridge-state event, but Autodesk's own enable path writes `mcp*`
+optionVars on every open, close and level change. The adapter watches those
+writes with `scriptJob -optionVarChanged` (Maya 2027+ only; never the token
+optionVar) and re-samples once, deferred, on the main thread. It also samples
+at its existing refresh points (registration, capability snapshot, context
+snapshot), at most once per 5 s. There is no polling and no Autodesk proc is
+overridden. Off the main thread the adapter reuses the last sample.
 
 Where the keys appear:
 
 - **`maya_dev__native_mcp_status`** — under `context.metadata`, in every mode.
 - **`scene://current`** — the in-process server's MCP resource carries the
   adapter's full context snapshot, including these keys.
-- **FileRegistry row metadata** — only when the in-process server writes its
-  own row. The adapter stages the keys into `instance_metadata` and pushes
-  them with `update_gateway_metadata`, but in the default GUI setup the row
-  is written by the Rust per-DCC sidecar. dcc-mcp-core 0.22.x has no
-  adapter → sidecar metadata channel, so that row carries no `native_mcp_*`
-  keys (confirmed on Maya 2027.3). Gateway linkage of the native bridge to a
-  Maya instance needs that channel in dcc-mcp-core first.
+- **FileRegistry row metadata.** When the in-process server owns the row, the
+  adapter stages the keys into `instance_metadata` and pushes them with
+  `update_gateway_metadata`. In the default GUI setup the row belongs to the
+  per-DCC sidecar: when the installed `dcc-mcp-server sidecar --help` lists
+  `--metadata-file`, the adapter passes a per-process file
+  (`<temp>/dcc-mcp/sidecar-metadata/maya-<pid>.json`) and atomically rewrites
+  it on every new sample; the sidecar validates the keys and merges them on
+  its next heartbeat. Older cores skip the flag silently and the row carries
+  no `native_mcp_*` keys. Files left by crashed Maya processes are removed
+  the next time a sidecar starts.
 
 `GET /v1/context` does not carry the keys: dcc-mcp-core serializes a fixed
 schema (`scene`, `version`, `dcc`, `display_name`, `documents`, counts) and
@@ -173,20 +179,27 @@ debug level only.
 
 Set `DCC_MCP_MAYA_NATIVE_MCP_REPORT=0` to stop probing and publishing.
 
-## GUI coexistence results (Maya 2027.3)
+## GUI results (Maya 2027.3)
 
-Measured in an isolated interactive session running this adapter, with
-calls through the gateway and the native bridge opened by the user flow:
+Measured in an isolated interactive session running this adapter with a
+dcc-mcp-core build that has the sidecar metadata channel and
+affinity-aware sidecar routing. Calls went through the gateway; the native
+bridge was opened through Autodesk's own confirmation dialog:
 
-- With the bridge serving on port 27210, 12 concurrent `affinity: main`
-  gateway calls all succeeded (slowest 0.30 s).
+- The sidecar registry row reported `version: 2027` and the `native_mcp_*`
+  keys from startup. It switched to `serving` with
+  `http://127.0.0.1:27210/mcp` 2.5 s after the bridge opened and back to
+  `stopped`, without the URL, 0.5 s after it closed. No key carried token
+  material.
+- With the bridge serving, 12 concurrent `affinity: main` gateway calls all
+  succeeded (slowest 0.64 s) and ran on Maya's main thread.
+- An `affinity: any` tool finished in 0.01 s while a 6 s main-thread call was
+  running.
 - The bridge kept answering unauthenticated requests with `401` during those
   calls, and in about 2 ms while a DCC-MCP call held the main thread.
-- The probe reported `serving` with the URL while the bridge was open, then
-  `stopped` without a URL after it closed. DCC-MCP calls worked in both
-  states.
 - The bridge's open-confirmation dialog appeared normally with the plug-in
   loaded; the adapter's dialog guards do not intercept native dialogs.
+- The adapter logged no warnings or errors.
 
 Not exercised: authenticated bridge tool calls (only the user can copy the
 token) and the Assistant chat UI.
@@ -201,32 +214,25 @@ token) and the Assistant chat UI.
   the probe reports `stopped`.
 - **No automatic opening.** Autodesk designed the bridge to be enabled by
   the user each session; DCC-MCP does not offer a way to open it.
-- **Registry row has no `native_mcp_*` keys in sidecar mode.** See
-  [Registry metadata contract](#registry-metadata-contract); this needs an
-  adapter → sidecar metadata channel in dcc-mcp-core.
-- **The sidecar route runs `affinity: any` tools on the main thread.** In the
-  default GUI setup, gateway calls reach Maya through the sidecar's
-  `qtserver://` dispatcher, which dcc-mcp-core runs on Maya's main thread.
-  An `affinity: any` tool therefore waits for a running main-thread call:
-  5.0 s behind a 6 s call in the test above. Through the in-process route
-  (the row's `discovery_mcp_url`), the same tool finished in 0.23 s while the
-  main thread was blocked. The fix belongs in dcc-mcp-core.
+- **Older dcc-mcp-core releases.** With dcc-mcp-core 0.22.x and earlier, the
+  sidecar row carries no `native_mcp_*` keys and shows `version: null`
+  (`maya@unknown-…`). Gateway calls to `affinity: any` tools also wait
+  behind running main-thread work, because the sidecar's `qtserver://`
+  route executes on Maya's main thread (5.0 s behind a 6 s call in testing).
+  The core release that adds the sidecar metadata channel and
+  affinity-aware sidecar routing fixes all three; the adapter needs no
+  configuration change.
 - **Trust Center prompts for untrusted plug-in paths.** Maya 2027 asks before
   loading a plug-in from a location outside the Trust Center allow list. Add
   the adapter's plug-in directory under *Preferences → Security → Trusted
   locations* for unattended starts.
-- **Instance version in sidecar mode.** dcc-mcp-core 0.22.x writes
-  `version: null` for sidecar rows, so `dcc-mcp-cli list` shows
-  `maya@unknown-…`. The adapter passes Maya's version to the sidecar as
-  `--app-version` / `DCC_MCP_APP_VERSION`; the row shows it once the
-  installed `dcc-mcp-server` supports that flag (core release after 0.22.2).
 
 ## Verification status
 
 | Maya | Native MCP | DCC-MCP status |
 |------|------------|----------------|
 | 2020–2026 | none | CI (2022–2025, `tahv/mayapy`) |
-| 2027.3 | Assistant + bridge | Locally verified: unit tests, `mayapy` standalone E2E, and GUI coexistence with the bridge in an isolated session. No public 2027 CI image. |
+| 2027.3 | Assistant + bridge | Locally verified: unit tests, `mayapy` standalone E2E, and GUI E2E with the bridge in an isolated session (registry metadata and thread routing need the core release noted above). No public 2027 CI image. |
 
 Run the local Maya 2027 checks with:
 

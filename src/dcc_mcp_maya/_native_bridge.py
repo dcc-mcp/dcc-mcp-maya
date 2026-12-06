@@ -76,6 +76,7 @@ __all__ = [
     "ENV_LEVEL_BRIDGE",
     "NativeMcpState",
     "is_main_thread",
+    "native_bridge_available",
     "probe_native_mcp_bridge",
 ]
 
@@ -384,6 +385,20 @@ def is_main_thread() -> bool:
         return threading.current_thread() is threading.main_thread()
     except Exception:  # noqa: BLE001 - never let the probe raise
         return False
+
+
+def native_bridge_available(cmds: Optional[Any] = None, mel: Optional[Any] = None) -> bool:
+    """Return whether this Maya ships the ``mcpBridge`` command (2027+).
+
+    Read-only and main-thread-only, like :func:`probe_native_mcp_bridge`;
+    returns ``False`` off the main thread or outside Maya.
+    """
+    if not is_main_thread():
+        return False
+    cmds_module, mel_module = _resolve_host(cmds, mel)
+    if cmds_module is None:
+        return False
+    return _detect_commands(mel_module, cmds_module)["bridge"]
 
 
 def _resolve_host(cmds: Optional[Any], mel: Optional[Any]) -> Tuple[Optional[Any], Optional[Any]]:

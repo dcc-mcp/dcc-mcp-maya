@@ -208,10 +208,9 @@ class NativeMcpRegistryBinding:
     * ``handle.update_gateway_metadata(dict)`` — merged into the live row on
       the next heartbeat; empty values clear keys.
 
-    Per-DCC sidecar rows are written by the Rust sidecar process, which has
-    no adapter metadata input in core 0.22.x, so in sidecar mode the keys do
-    not reach the row; they remain visible through the typed status tool and
-    the ``scene://current`` resource.
+    Per-DCC sidecar rows are written by the Rust sidecar process; there the
+    keys travel through the sidecar ``--metadata-file`` channel instead (see
+    :mod:`dcc_mcp_maya.sidecar._metadata`).
     """
 
     def __init__(self, server: Any, reporter: NativeMcpReporter) -> None:

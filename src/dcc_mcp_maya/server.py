@@ -41,6 +41,7 @@ from dcc_mcp_maya import (
     _env,
     _executor,
     _native_mcp_reporter,
+    _native_mcp_watch,
     _project_tools,
     _readiness,
     _resources,
@@ -480,6 +481,10 @@ class MayaMcpServer(DccServerBase):
         if binding is not None:
             binding.close()
             self._native_mcp_binding = None
+        watch = getattr(self, "_native_mcp_watch", None)
+        if watch is not None:
+            watch.uninstall()
+            self._native_mcp_watch = None
         dispatcher = self._maya_dispatcher
         if dispatcher is not None:
             try:
@@ -612,8 +617,16 @@ class MayaMcpServer(DccServerBase):
                 # from the main thread.
                 state = _native_mcp_reporter.get_reporter().snapshot(refresh=True)
                 self._native_mcp_binding.publish(state)
+                self._install_native_mcp_watch()
         except Exception as exc:  # noqa: BLE001 - never block startup
             logger.debug("[%s] native MCP metadata binding failed: %s", self._dcc_name, exc)
+
+    def _install_native_mcp_watch(self) -> None:
+        """Re-sample when Autodesk writes a contract-relevant ``mcp*`` optionVar."""
+        if getattr(self, "_native_mcp_watch", None) is not None:
+            return
+        self._native_mcp_watch = _native_mcp_watch.NativeMcpStateWatch(_native_mcp_reporter.get_reporter())
+        self._native_mcp_watch.install()
 
     def refresh_native_mcp_metadata(self) -> None:
         """Re-sample the native bridge (TTL-bounded); listeners publish changes."""

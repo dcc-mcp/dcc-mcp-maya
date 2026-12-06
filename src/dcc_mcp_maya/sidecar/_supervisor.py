@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Optional
 
 from dcc_mcp_maya._identity import normalize_instance_id
+from dcc_mcp_maya.sidecar._metadata import METADATA_FILE_FLAG, sidecar_supports_metadata_file
 from dcc_mcp_maya.sidecar._resolver import (
     SidecarBinaryError,
     resolve_sidecar_binary,
@@ -124,6 +125,7 @@ class SidecarHandle:
     extra_env: dict = field(default_factory=dict)
     stdout_path: Optional[Path] = None
     stderr_path: Optional[Path] = None
+    metadata_file: Optional[Path] = None
 
     @property
     def is_alive(self) -> bool:
@@ -223,6 +225,7 @@ def start_sidecar(
     app_version: Optional[str] = None,
     discovery_mcp_url: Optional[str] = None,
     gateway_name: Optional[str] = None,
+    metadata_file: Optional[Path] = None,
     extra_args: Optional[list] = None,
     extra_env: Optional[dict] = None,
     start_qt_server_fn=None,
@@ -269,6 +272,10 @@ def start_sidecar(
             ``--gateway-name``. Keep this stable per workstation; do
             not derive it from a scene because the standalone gateway
             may outlive the Maya instance that launched it.
+        metadata_file: adapter metadata file forwarded to
+            ``--metadata-file`` when the binary lists that flag in
+            ``sidecar --help``; otherwise ignored. The returned handle's
+            ``metadata_file`` is set only when the flag was passed.
         extra_args: additional CLI args appended after the standard set.
             For one-off flags that do not deserve a first-class kwarg.
         extra_env: environment overrides for the subprocess. Merged on
@@ -348,6 +355,8 @@ def start_sidecar(
         launch_kwargs["discovery_mcp_url"] = discovery_mcp_url
     if app_version:
         launch_kwargs["app_version"] = str(app_version)
+    if metadata_file is not None and sidecar_supports_metadata_file(binary):
+        launch_kwargs["metadata_file"] = str(metadata_file)
     launch_contract = _build_sidecar_command_compat(build_sidecar_command, launch_kwargs)
     if not launch_contract.get("success"):
         _stop_qt_server(stop_qt_server_fn)
@@ -396,6 +405,7 @@ def start_sidecar(
         extra_env=dict(extra_env or {}),
         stdout_path=stdio.get("stdout_path"),
         stderr_path=stdio.get("stderr_path"),
+        metadata_file=Path(metadata_file) if METADATA_FILE_FLAG in cmd else None,
     )
 
 
@@ -450,7 +460,7 @@ def stop_sidecar(
 # ── internal helpers ──────────────────────────────────────────────
 
 
-_OPTIONAL_LAUNCH_KWARGS = ("app_version", "discovery_mcp_url")
+_OPTIONAL_LAUNCH_KWARGS = ("app_version", "discovery_mcp_url", "metadata_file")
 
 
 def _build_sidecar_command_compat(build_fn, launch_kwargs: dict) -> dict:
