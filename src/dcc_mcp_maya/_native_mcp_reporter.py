@@ -208,9 +208,13 @@ class NativeMcpRegistryBinding:
     * ``handle.update_gateway_metadata(dict)`` — merged into the live row on
       the next heartbeat; empty values clear keys.
 
-    Per-DCC sidecar rows are written by the Rust sidecar process; there the
-    keys travel through the sidecar ``--metadata-file`` channel instead (see
-    :mod:`dcc_mcp_maya.sidecar._metadata`).
+    Core 0.22.x clones ``instance_metadata`` during server construction,
+    before this binding stages anything, and drops empty string values from
+    the heartbeat patch.  For the embedded path we therefore also reconcile
+    this adapter's own FileRegistry row directly (see
+    :mod:`dcc_mcp_maya._native_mcp_registry`).  Per-DCC sidecar rows are
+    written by the Rust sidecar process through the ``--metadata-file``
+    channel instead (see :mod:`dcc_mcp_maya.sidecar._metadata`).
     """
 
     def __init__(self, server: Any, reporter: NativeMcpReporter) -> None:
@@ -218,6 +222,7 @@ class NativeMcpRegistryBinding:
         self._reporter = reporter
         self._lock = threading.RLock()
         self._last_seq = -1
+        self._last_update: Dict[str, str] = {}
         reporter.add_listener(self.publish)
 
     def publish(self, state: _native_bridge.NativeMcpState) -> None:
@@ -238,18 +243,56 @@ class NativeMcpRegistryBinding:
                 return
             self._last_seq = state.probe_seq
             update = NativeMcpReporter.registry_update(state)
+            self._last_update = update
             self._stage_config(update)
             handle = getattr(self._server, "_handle", None)
             push = getattr(handle, "update_gateway_metadata", None)
-            if push is None:
-                return
-            try:
-                push(update)
-            except Exception as exc:  # noqa: BLE001 - registry publish is best effort
-                logger.debug("native MCP metadata publish failed: %s", exc)
+            if push is not None:
+                try:
+                    push(update)
+                except Exception as exc:  # noqa: BLE001 - registry publish is best effort
+                    logger.debug("native MCP metadata publish failed: %s", exc)
+            self._reconcile_registry(update)
+
+    def reconcile(self) -> None:
+        """Reapply the last published state to the embedded registry row.
+
+        Used after ``start()`` creates the handle: the first probe happened
+        before the row existed, so it was staged only on the config object.
+        """
+        with self._lock:
+            update = dict(self._last_update)
+        if update:
+            self._reconcile_registry(update)
 
     def close(self) -> None:
         self._reporter.remove_listener(self.publish)
+
+    def _reconcile_registry(self, update: Dict[str, str]) -> None:
+        """Patch the embedded row directly when Core cannot carry the contract.
+
+        Only runs for an embedded handle with an ``instance_id``: the sidecar
+        path writes its row through ``--metadata-file`` and must not be touched.
+        """
+        handle = getattr(self._server, "_handle", None)
+        instance_id = getattr(handle, "instance_id", None)
+        if not instance_id:
+            return
+        config = getattr(self._server, "_config", None)
+        registry_dir = getattr(config, "registry_dir", None)
+        if not registry_dir:
+            try:
+                from dcc_mcp_core.install_lifecycle import default_registry_dir  # noqa: PLC0415
+
+                registry_dir = default_registry_dir()
+            except Exception:  # noqa: BLE001 - older Core without the resolver
+                return
+        try:
+            from dcc_mcp_maya import _native_mcp_registry  # noqa: PLC0415
+
+            _native_mcp_registry.reconcile_instance_metadata(registry_dir, instance_id, update)
+        except Exception as exc:  # noqa: BLE001 - reporting must never break callers
+            logger.debug("native MCP registry reconcile failed: %s", exc)
 
     def _stage_config(self, update: Dict[str, str]) -> None:
         config = getattr(self._server, "_config", None)

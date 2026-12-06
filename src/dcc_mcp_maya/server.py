@@ -816,7 +816,14 @@ class MayaMcpServer(DccServerBase):
         version is actually executing and warns on distribution drift.
         """
         self._run_version_self_check()
-        return super().start()
+        handle = super().start()
+        # Core seeds the embedded registry row before this binding can stage
+        # host-observed state.  Republish once the handle exists so the first
+        # row carries the native MCP contract immediately (issue #630).
+        binding = getattr(self, "_native_mcp_binding", None)
+        if binding is not None:
+            binding.reconcile()
+        return handle
 
     def _upgrade_to_gateway(self) -> bool:
         """Promote to gateway on the Maya UI thread when possible.
@@ -827,29 +834,39 @@ class MayaMcpServer(DccServerBase):
         ``Runtime::block_on`` — that path must match the initial bootstrap
         thread (Maya main thread) so promotion and MCP restart stay reliable.
         """
+
+        def promoted() -> bool:
+            result = parent_upgrade()
+            # Promotion rebuilds the handle and re-registers with a fresh
+            # instance id; reapply the contract to that new row.
+            binding = getattr(self, "_native_mcp_binding", None)
+            if binding is not None:
+                binding.reconcile()
+            return result
+
+        parent_upgrade = super()._upgrade_to_gateway
         try:
             import maya.cmds as cmds  # noqa: PLC0415
             import maya.utils as mu  # noqa: PLC0415
         except ImportError:
-            return super()._upgrade_to_gateway()
+            return promoted()
 
         try:
             if bool(cmds.about(batch=True)):
-                return super()._upgrade_to_gateway()
+                return promoted()
         except Exception as exc:  # noqa: BLE001
             logger.warning("[%s] cmds.about(batch) failed during gateway promotion: %s", self._dcc_name, exc)
-            return super()._upgrade_to_gateway()
+            return promoted()
 
         try:
-            parent_upgrade = super()._upgrade_to_gateway
-            return bool(mu.executeInMainThreadWithResult(parent_upgrade))
+            return bool(mu.executeInMainThreadWithResult(promoted))
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "[%s] executeInMainThreadWithResult gateway promotion failed: %s — falling back",
                 self._dcc_name,
                 exc,
             )
-            return super()._upgrade_to_gateway()
+            return promoted()
 
     def publish_capability_snapshot(self, *, reason: str = "manual") -> bool:
         """Push current Maya context into the gateway registry.

@@ -1,0 +1,106 @@
+"""Real embedded FileRegistry coverage for the native MCP contract.
+
+Only the Maya host probe is stubbed — the embedded HTTP server, FileRegistry
+and heartbeat are real.  This pins the two review findings on PR #630:
+
+* the first registration must carry ``native_mcp_*`` keys;
+* ``serving -> stopped`` must drop ``native_mcp_bridge_url``.
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import time
+
+import pytest
+
+from dcc_mcp_maya import MayaMcpServer, _native_bridge, _native_mcp_reporter
+
+pytestmark = pytest.mark.integration
+
+
+def _native_fields(metadata):
+    return {k: v for k, v in metadata.items() if k.startswith("native_mcp_")}
+
+
+@pytest.fixture()
+def embedded_registry(tmp_path, monkeypatch):
+    monkeypatch.setenv("DCC_MCP_MAYA_NATIVE_MCP_REPORT", "1")
+    monkeypatch.setenv("DCC_MCP_MAYA_RESOURCES", "0")
+    monkeypatch.setenv("DCC_MCP_REGISTRY_DIR", str(tmp_path))
+    monkeypatch.setenv("DCC_MCP_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("DCC_MCP_MAYA_SIDECAR", raising=False)
+
+    reporter = _native_mcp_reporter.get_reporter()
+    old_probe = reporter._probe
+    state = {"bridge": "serving"}
+    _native_mcp_reporter.reset_for_tests()
+    reporter = _native_mcp_reporter.get_reporter()
+
+    def probe():
+        serving = state["bridge"] == "serving"
+        return _native_bridge.NativeMcpState(
+            supported=True,
+            bridge=state["bridge"],
+            assistant="enabled",
+            probed_at_unix=int(time.time()),
+            probe_seq=_native_bridge.next_probe_seq(),
+            bridge_url="http://127.0.0.1:27210/mcp" if serving else None,
+        )
+
+    reporter._probe = probe
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = MayaMcpServer(
+        port=0,
+        gateway_port=port,
+        registry_dir=str(tmp_path),
+        dcc_version="2027.3",
+        enable_gateway_failover=False,
+    )
+    server.register_builtin_actions(minimal=True)
+
+    def read_metadata():
+        path = tmp_path / "services.json"
+        for _ in range(50):
+            if path.exists():
+                rows = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(rows, dict):
+                    rows = list(rows.values())
+                for row in rows:
+                    if row.get("dcc_type") == "maya" and row.get("metadata"):
+                        if str(row["metadata"].get("native_mcp_bridge", "")):
+                            return row["metadata"]
+            time.sleep(0.1)
+        return {}
+
+    try:
+        server.start()
+        yield server, reporter, state, read_metadata
+    finally:
+        server.stop()
+        _native_mcp_reporter.reset_for_tests()
+        if old_probe is not None:
+            _native_mcp_reporter.get_reporter()._probe = old_probe
+
+
+def test_first_registration_and_stopped_url_deletion(embedded_registry):
+    server, reporter, state, read = embedded_registry
+    first = _native_fields(read())
+    assert first["native_mcp_bridge"] == "serving"
+    assert first["native_mcp_bridge_url"] == "http://127.0.0.1:27210/mcp"
+    assert first["native_mcp_assistant"] == "enabled"
+
+    state["bridge"] = "stopped"
+    reporter.snapshot(refresh=True)
+    deadline = time.monotonic() + 8.0
+    fields = first
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        fields = _native_fields(read())
+        if fields.get("native_mcp_bridge") == "stopped":
+            break
+    assert fields["native_mcp_bridge"] == "stopped"
+    assert "native_mcp_bridge_url" not in fields
