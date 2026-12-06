@@ -590,7 +590,7 @@ def _start_impl() -> None:
         from dcc_mcp_maya._plugin_dispatcher import (  # noqa: PLC0415
             PluginDispatcherError,
             install_plugin_host_startup,
-            resolve_plugin_host_startup,
+            resolve_embedded_plugin_startup,
         )
     except Exception as exc:
         _record_bootstrap_stage("adapter_import", "failed", error_type=type(exc).__name__)
@@ -611,7 +611,7 @@ def _start_impl() -> None:
             logger.debug("commandPort hygiene skipped: %s", exc)
         cfg = _resolve_config()
         is_batch = bool(cmds.about(batch=True))
-        _host_startup = resolve_plugin_host_startup(is_batch)
+        _host_startup = resolve_embedded_plugin_startup(is_batch)
         _host_dispatcher = _host_startup.dispatcher
         _host = _host_startup.host
         install_plugin_host_startup(_host_startup)
