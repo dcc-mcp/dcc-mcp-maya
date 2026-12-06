@@ -714,7 +714,7 @@ class TestPluginDispatcherFallback:
             plugin_module._start()
 
         host_startup.assert_not_called()
-        assert start_server.call_args.kwargs["host_dispatcher"] is None
+        assert start_server.call_args[1]["host_dispatcher"] is None
         assert plugin_module._host is None
 
     def test_start_raises_structured_error_when_all_interactive_dispatchers_fail(
