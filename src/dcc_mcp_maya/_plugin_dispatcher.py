@@ -199,6 +199,30 @@ def resolve_plugin_host_startup(is_batch: bool) -> PluginHostStartup:
     )
 
 
+#: Backend label for batch plug-in loads that run tools inline.
+BACKEND_INLINE_STANDALONE = "inline-standalone"
+
+
+def resolve_embedded_plugin_startup(is_batch: bool) -> PluginHostStartup:
+    """Resolve dispatcher wiring for the Maya plug-in (``initializePlugin``).
+
+    Unlike :mod:`dcc_mcp_maya.maya_bootstrap`, a plug-in loaded into a
+    ``mayapy`` / batch session does not own the main thread: the caller's
+    script keeps it.  A host dispatcher would then have to be ticked from a
+    background thread, which dcc-mcp-core refuses (``HostAdapter.start()``
+    in background mode) because Maya APIs need the main thread.  Batch loads
+    therefore attach no host dispatcher, so ``start_server()`` installs
+    :class:`~dcc_mcp_maya.dispatcher.MayaStandaloneDispatcher` and runs each
+    tool inline in the calling request, the same path as a direct
+    ``start_server()`` call from ``mayapy``.  Interactive sessions keep the
+    host dispatcher driven by Maya's Qt main loop.
+    """
+    if is_batch:
+        logger.debug("plugin host dispatcher: inline standalone execution (batch)")
+        return PluginHostStartup(dispatcher=None, backend=BACKEND_INLINE_STANDALONE)
+    return resolve_plugin_host_startup(is_batch=False)
+
+
 def install_plugin_host_startup(startup: PluginHostStartup) -> None:
     """Install pump hooks for the resolved startup bundle."""
     if startup.ui_pump is not None:
