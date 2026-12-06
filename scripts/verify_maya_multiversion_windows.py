@@ -41,6 +41,12 @@ def find_mayapy(version: str) -> Optional[Path]:
     return None
 
 
+def _require(condition: bool, message: str) -> None:
+    """Fail acceptance explicitly, even when Python runs with -O."""
+    if not condition:
+        raise RuntimeError(message)
+
+
 def _run_cli(
     cli_exe: str,
     args: List[str],
@@ -112,8 +118,19 @@ def verify_version(
         record["error"] = (probe.stderr or probe.stdout).strip()[-400:]
         return record
 
+    # A wrong-version executable (or a stub) must never satisfy a requested
+    # version row. cmds.about(version=True) reports the real Maya release;
+    # compare it before any acceptance work is recorded as passed.
+    host_probe = probe.stdout.strip().splitlines()[-1].strip()
+    probed_version = host_probe.split()[0] if host_probe else ""
+    if str(version) not in probed_version:
+        record["stage"] = "version_mismatch"
+        record["error"] = "requested Maya {} but probe reported {!r}".format(version, host_probe)
+        record["host_probe"] = host_probe
+        return record
+
     record["stage"] = "host_startup_only"
-    record["host_probe"] = probe.stdout.strip().splitlines()[-1]
+    record["host_probe"] = host_probe
 
     serve_py = ver_root / "serve.py"
     serve_py.write_text(
@@ -195,7 +212,7 @@ def verify_version(
                 cli_env,
             ).stdout
         )
-        assert search_res.get("total", 0) > 0, f"Empty search result: {search_res}"
+        _require(search_res.get("total", 0) > 0, f"Empty search result: {search_res}")
 
         desc_res = json.loads(
             _run_cli(
@@ -204,7 +221,10 @@ def verify_version(
                 cli_env,
             ).stdout
         )
-        assert desc_res.get("tool", {}).get("name") == "maya_scene__get_scene_info"
+        _require(
+            desc_res.get("tool", {}).get("name") == "maya_scene__get_scene_info",
+            "describe returned the wrong tool: {!r}".format(desc_res),
+        )
 
         call_res = json.loads(
             _run_cli(
@@ -221,8 +241,11 @@ def verify_version(
                 cli_env,
             ).stdout
         )
-        assert call_res.get("success") is True
-        assert call_res.get("control_route") == "local_mcp_direct"
+        _require(call_res.get("success") is True, "call did not succeed: {!r}".format(call_res))
+        _require(
+            call_res.get("control_route") == "local_mcp_direct",
+            "call used an unexpected control route: {!r}".format(call_res),
+        )
 
         neg_reg = ver_root / "reg_neg"
         neg_reg.mkdir(parents=True, exist_ok=True)
@@ -240,10 +263,14 @@ def verify_version(
             neg_env,
             expect_ok=False,
         )
-        assert neg_proc.returncode != 0, "Missing discovery_mcp_url must fail closed"
-        assert "discovery" in (neg_proc.stderr + neg_proc.stdout).lower(), (
-            "Failure must name the missing discovery endpoint, not an unrelated error: "
-            f"{neg_proc.stderr}\n{neg_proc.stdout}"
+        neg_detail = (neg_proc.stderr + neg_proc.stdout).lower()
+        _require(
+            neg_proc.returncode != 0,
+            "Missing discovery_mcp_url must fail closed: {}".format(neg_detail),
+        )
+        _require(
+            "does not expose a discovery endpoint" in neg_detail,
+            "Failure must be the explicit missing-discovery diagnostic, not an unrelated error: {}".format(neg_detail),
         )
 
         record["stage"] = "full_acceptance"

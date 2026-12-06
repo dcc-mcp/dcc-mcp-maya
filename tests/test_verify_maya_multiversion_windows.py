@@ -81,5 +81,31 @@ def test_generated_serve_script_disables_gateway(tmp_path):
     assert "19880" not in serve_text
 
 
+def test_wrong_maya_version_is_rejected(tmp_path):
+    """A stub that reports a different release must not pass a version row."""
+    fake_mayapy = tmp_path / "mayapy.exe"
+    fake_mayapy.touch()
+    with patch.object(gate, "find_mayapy", return_value=fake_mayapy), patch.object(gate.subprocess, "run") as run:
+        run.return_value.returncode = 0
+        run.return_value.stdout = "2026 13 3.11.0"
+        record = gate.verify_version(
+            "2027",
+            cli_exe="dccmcp",
+            pythonpath=tmp_path,
+            work_root=tmp_path / "work",
+        )
+
+    assert record["stage"] == "version_mismatch"
+    assert record["passed"] is False
+    assert "2027" in record["error"]
+    assert "2026" in record["error"]
+
+
+def test_require_raises_when_optimizations_disable_assert(tmp_path):
+    """Acceptance checks must stay active under python -O."""
+    with pytest.raises(RuntimeError, match="missing discovery endpoint"):
+        gate._require(False, "missing discovery endpoint")
+
+
 if __name__ == "__main__":
-    pytest.main([__file__])
+    raise SystemExit(pytest.main([__file__]))
