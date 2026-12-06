@@ -99,24 +99,15 @@ def test_support_probe_is_cached_per_binary():
 
 
 def test_resolve_path_is_per_process(monkeypatch, tmp_path):
-    monkeypatch.delenv(_native_mcp_reporter.ENV_DISABLED, raising=False)
     monkeypatch.setattr(_metadata.tempfile, "gettempdir", lambda: str(tmp_path))
-    _native_mcp_reporter.reset_for_tests()
-    try:
-        path = _metadata.resolve_native_mcp_metadata_file(4321)
-    finally:
-        _native_mcp_reporter.reset_for_tests()
+
+    path = _metadata.resolve_native_mcp_metadata_file(4321, reporter=_reporter())
 
     assert path == tmp_path / "dcc-mcp" / "sidecar-metadata" / "maya-4321.json"
 
 
-def test_resolve_path_is_none_when_reporting_disabled(monkeypatch):
-    monkeypatch.setenv(_native_mcp_reporter.ENV_DISABLED, "0")
-    _native_mcp_reporter.reset_for_tests()
-    try:
-        assert _metadata.resolve_native_mcp_metadata_file(4321) is None
-    finally:
-        _native_mcp_reporter.reset_for_tests()
+def test_resolve_path_is_none_when_reporting_disabled():
+    assert _metadata.resolve_native_mcp_metadata_file(4321, reporter=_reporter(enabled=False)) is None
 
 
 def test_sink_writes_full_contract_with_probe_seq(tmp_path):

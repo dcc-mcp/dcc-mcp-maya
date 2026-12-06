@@ -85,15 +85,17 @@ def _probe_help(binary: str, run: Callable[..., Any]) -> bool:
     return METADATA_FILE_FLAG in output
 
 
-def resolve_native_mcp_metadata_file(maya_pid: int) -> Optional[Path]:
+def resolve_native_mcp_metadata_file(maya_pid: int, *, reporter: Any = None) -> Optional[Path]:
     """Return this Maya process's metadata file path, or ``None`` when disabled.
 
     ``DCC_MCP_MAYA_NATIVE_MCP_REPORT=0`` disables the native MCP reporter and
     therefore the channel; no flag is passed to the sidecar in that case.
     """
-    from dcc_mcp_maya import _native_mcp_reporter  # noqa: PLC0415
+    if reporter is None:
+        from dcc_mcp_maya import _native_mcp_reporter  # noqa: PLC0415
 
-    if not _native_mcp_reporter.get_reporter().enabled:
+        reporter = _native_mcp_reporter.get_reporter()
+    if not reporter.enabled:
         return None
     return _metadata_dir() / "maya-{0}.json".format(int(maya_pid))
 
