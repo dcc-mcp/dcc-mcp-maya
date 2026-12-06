@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.48](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.47...v0.9.48) (2026-12-06)
+
+
+### Bug Fixes
+
+* load the Maya plug-in safely in batch mode ([cf10f3f](https://github.com/dcc-mcp/dcc-mcp-maya/commit/cf10f3f36c9b392a5076b9c37af822f3ca400359))
+
 ## [0.9.47](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.46...v0.9.47) (2026-12-05)
 
 
