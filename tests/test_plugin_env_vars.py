@@ -621,7 +621,7 @@ class TestPluginDispatcherFallback:
         monkeypatch.setattr(plugin_module, "_enable_faulthandler_for_plugin", MagicMock())
         monkeypatch.setattr(plugin_module, "_post_start", MagicMock())
 
-        with patch("dcc_mcp_maya._plugin_dispatcher.resolve_plugin_host_startup", return_value=startup), patch(
+        with patch("dcc_mcp_maya._plugin_dispatcher.resolve_embedded_plugin_startup", return_value=startup), patch(
             "dcc_mcp_maya._plugin_dispatcher.install_plugin_host_startup"
         ):
             plugin_module._start()
@@ -651,7 +651,7 @@ class TestPluginDispatcherFallback:
         monkeypatch.setattr(plugin_module, "_export_worker_env", MagicMock())
         monkeypatch.setattr(plugin_module, "_enable_faulthandler_for_plugin", MagicMock())
 
-        with patch("dcc_mcp_maya._plugin_dispatcher.resolve_plugin_host_startup", return_value=startup), patch(
+        with patch("dcc_mcp_maya._plugin_dispatcher.resolve_embedded_plugin_startup", return_value=startup), patch(
             "dcc_mcp_maya._plugin_dispatcher.install_plugin_host_startup"
         ):
             with pytest.raises(RuntimeError, match="bind failed"):
@@ -695,10 +695,32 @@ class TestPluginDispatcherFallback:
         _, kwargs = dcc_mcp_maya.start_server.call_args
         assert kwargs["host_dispatcher"] is ui_dispatcher
 
-    def test_start_raises_structured_error_when_all_dispatchers_fail(
+    def test_batch_start_uses_standalone_without_background_host(self, plugin_module, mock_maya_modules, monkeypatch):
+        """Batch loads must not tick a host dispatcher off Maya's main thread.
+
+        dcc-mcp-core >= 0.22.3 refuses ``HostAdapter.start()`` in background
+        mode. The plug-in leaves standalone dispatcher selection to ``start_server()``.
+        """
+        mock_maya_modules.cmds.about.side_effect = lambda **kwargs: True if kwargs.get("batch") else "2025"
+        import dcc_mcp_maya
+
+        start_server = MagicMock(return_value=MagicMock())
+        monkeypatch.setattr(dcc_mcp_maya, "start_server", start_server)
+        monkeypatch.setattr(plugin_module, "_export_worker_env", MagicMock())
+        monkeypatch.setattr(plugin_module, "_enable_faulthandler_for_plugin", MagicMock())
+        monkeypatch.setattr(plugin_module, "_post_start", MagicMock())
+
+        with patch("dcc_mcp_maya._plugin_dispatcher.resolve_plugin_host_startup") as host_startup:
+            plugin_module._start()
+
+        host_startup.assert_not_called()
+        assert start_server.call_args[1]["host_dispatcher"] is None
+        assert plugin_module._host is None
+
+    def test_start_raises_structured_error_when_all_interactive_dispatchers_fail(
         self, plugin_module, mock_maya_modules, monkeypatch
     ):
-        mock_maya_modules.cmds.about.side_effect = lambda **kwargs: True if kwargs.get("batch") else "2025"
+        mock_maya_modules.cmds.about.side_effect = lambda **kwargs: False if kwargs.get("batch") else "2025"
 
         host_mod = types.ModuleType("dcc_mcp_core.host")
         host_mod.BlockingDispatcher = None

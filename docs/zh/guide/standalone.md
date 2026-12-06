@@ -120,6 +120,10 @@ HTTP 客户端在其他线程或进程运行时，主线程必须调用 `drain_q
 长驻服务优先使用 `serve_headless()`，`mayapy -m dcc_mcp_maya` 和仓库示例
 都使用它。它通过 Core dispatcher 统一管理主线程 pump、服务生命周期和清理。
 
+在 batch 模式用 `cmds.loadPlugin()` 加载插件时，主线程由宿主脚本控制。
+需要让外部 HTTP 客户端在无人值守的进程中调用场景工具时，请使用
+`mayapy -m dcc_mcp_maya`。
+
 ## Windows 上的优雅关闭
 
 本节适用于 **Windows standalone** 服务模式（`serve_headless()` 与

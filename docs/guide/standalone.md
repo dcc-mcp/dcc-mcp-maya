@@ -126,6 +126,10 @@ For a long-lived service prefer `serve_headless()` (used by
 `mayapy -m dcc_mcp_maya` and the bundled example); it already owns the main-thread
 pump, server lifecycle and cleanup through Core's dispatcher.
 
+Loading the plug-in with `cmds.loadPlugin()` in batch mode leaves the main
+thread under the embedding script's control. Use `mayapy -m dcc_mcp_maya`
+when external HTTP clients need to call scene tools in an unattended process.
+
 ## Graceful Shutdown on Windows
 
 This section applies to the **Windows standalone** service mode
