@@ -80,13 +80,18 @@ jobs:
       - name: Install dccmcp CLI
         run: |
           # The direct-discovery contract exercises the published CLI as the
-          # production registry/discovery entry point. Pin the release so the
-          # moving "latest" alias cannot break CI during an asset upload.
+          # production registry/discovery entry point. This Mayapy container
+          # has no curl, so fetch the pinned installer with the host Python.
+          # Pin the release so the moving "latest" alias cannot break CI while
+          # release assets are still being uploaded.
           export DCC_MCP_INSTALL_DIR="$RUNNER_TEMP/dcc-mcp-bin"
-          curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/v0.23.3/scripts/install-cli.sh \
-            | bash -s -- --version 0.23.3
+          python -c "
+          import sys, urllib.request
+          url = 'https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/v0.23.3/scripts/install-cli.sh'
+          sys.stdout.write(urllib.request.urlopen(url, timeout=30).read().decode('utf-8'))
+          " > "$RUNNER_TEMP/install-cli.sh"
+          bash "$RUNNER_TEMP/install-cli.sh" --version 0.23.3
           echo "$DCC_MCP_INSTALL_DIR" >> "$GITHUB_PATH"
-          dccmcp --version
 
       # ── Phase 1: Assemble the .mod module ──────────────────────────────
       # We build the packaged module *exactly* as release.yml does, then
