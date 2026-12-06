@@ -14,4 +14,5 @@ groups:
   - ui_action
   - make_node_ref
   - resolve_node_ref
+  - native_mcp_status
   - run_check

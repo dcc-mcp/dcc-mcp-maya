@@ -346,6 +346,21 @@ tools:
       node:
         type: string
         description: Maya node name, long DAG path, or unique short name.
+- name: native_mcp_status
+  source_file: scripts/native_mcp_status.py
+  description: Read-only snapshot of the Maya 2027+ native MCP services (Autodesk Assistant
+    and the third-party MCP bridge). Reports bridge state, URL, port range, tool level,
+    token mode, and ADSK_MAYA_MCP_LEVEL_* overrides without opening/closing the bridge,
+    writing optionVars, or reading the bridge token. Returns unsupported on Maya 2020-2026.
+  execution: sync
+  affinity: main
+  annotations:
+    read_only_hint: true
+    idempotent_hint: true
+  group: development
+  input_schema:
+    type: object
+    properties: {}
 - name: resolve_node_ref
   source_file: scripts/resolve_node_ref.py
   description: Resolve a previously returned Maya node reference by UUID, long name,

@@ -466,6 +466,7 @@ tools:
 | `DCC_MCP_MAYA_RESOURCES` | `1` | per-process | `0`=disable Maya MCP resource publishing (`scene://current` snapshot + `maya-cmds://` / `maya-api://` / `maya-project://` producers).  Issue #187 / core 0.15.0. |
 | `DCC_MCP_MAYA_FAULTHANDLER` | `1` | per-process | `0`=disable plugin-installed Python fatal-signal traceback logging. Logs are written under `DCC_MCP_LOG_DIR` or the OS temp directory. |
 | `DCC_MCP_MAYA_AUTO_DISMISS_CRASH_DIALOG` | `0` | per-process | `1`=best-effort dismiss detected Maya Qt recovery dialogs after `affinity: main` tool calls and surface `maya_recovered` in result contexts / `scene://current`. |
+| `DCC_MCP_MAYA_NATIVE_MCP_REPORT` | `1` | per-process | `0`=stop probing Maya 2027's native MCP bridge and publishing the `native_mcp_*` keys (registry row, via the sidecar `--metadata-file` channel in GUI mode; `scene://current`; see `docs/guide/maya-2027-native-mcp.md`). |
 | `DCC_MCP_GATEWAY_PORT` | `9765` | per-host | Gateway election port. `0`=disable gateway mode. |
 | `DCC_MCP_GATEWAY_NAME` | `dcc-mcp-gateway@<hostname>` | per-host | Human-readable standalone gateway label surfaced in admin, health, and CLI diagnostics. |
 | `DCC_MCP_GATEWAY_REMOTE_PORT` | `0` | per-host | LAN listener disabled by default; opt in with a positive port. Local gateway remains on `127.0.0.1:9765`. |

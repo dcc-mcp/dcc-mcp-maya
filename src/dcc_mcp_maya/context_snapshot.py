@@ -120,6 +120,7 @@ class MayaContextSnapshotProvider:
         cmds = self._safe_cmds()
         if cmds is None:
             _attach_recovery_status(snapshot)
+            _attach_native_mcp_status(snapshot)
             return snapshot
 
         snapshot["available"] = True
@@ -173,6 +174,7 @@ class MayaContextSnapshotProvider:
             snapshot["display_name"] = display
 
         _attach_recovery_status(snapshot)
+        _attach_native_mcp_status(snapshot)
         return snapshot
 
     # ------------------------------------------------------------ internals
@@ -274,6 +276,27 @@ def _attach_recovery_status(snapshot: Dict[str, Any]) -> None:
         snapshot.update(_recovery_dialog.current_context_fields())
     except Exception as exc:  # noqa: BLE001
         logger.debug("MayaContextSnapshotProvider: recovery status unavailable: %s", exc)
+
+
+def _attach_native_mcp_status(
+    snapshot: Dict[str, Any], provider: Optional[Callable[[], Dict[str, Any]]] = None
+) -> None:
+    """Merge the ``native_mcp_*`` contract keys into a snapshot (Maya 2027+).
+
+    The keys are the same ones published to the registry, so consumers of
+    this snapshot (the ``scene://current`` resource and post-tool context)
+    see the native bridge exactly as the FileRegistry row reports it.  Core's
+    ``GET /v1/context`` uses a fixed schema and does not forward them.
+    On Maya 2020–2026 the probe reports ``unsupported`` without logging.
+    """
+    try:
+        if provider is None:
+            from dcc_mcp_maya import _native_mcp_reporter  # noqa: PLC0415
+
+            provider = _native_mcp_reporter.get_reporter().context_fields
+        snapshot.update(provider() or {})
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never break the snapshot
+        logger.debug("MayaContextSnapshotProvider: native MCP status unavailable: %s", exc)
 
 
 def _derive_display_name(scene: Optional[str], version: Optional[str]) -> Optional[str]:

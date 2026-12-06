@@ -54,9 +54,11 @@ def _fake_core_sidecar_command(monkeypatch):
             ("--instance-id", "instance_id"),
             ("--display-name", "display_name"),
             ("--adapter-version", "adapter_version"),
+            ("--app-version", "app_version"),
             ("--discovery-mcp-url", "discovery_mcp_url"),
             ("--gateway-name", "gateway_name"),
             ("--gateway-remote-host", "gateway_remote_host"),
+            ("--metadata-file", "metadata_file"),
         ):
             value = normalized_instance_id if key == "instance_id" else kwargs.get(key)
             if value:
@@ -138,6 +140,178 @@ def test_start_sidecar_forwards_identity_flags(monkeypatch):
     assert captured["kwargs"]["env"]["DCC_MCP_GATEWAY_REMOTE_PORT"] == "0"
     assert handle.launch_contract["role"] == "per-dcc-sidecar"
     assert handle.launch_contract["recommended_next_action"]
+
+
+def test_start_sidecar_exports_host_app_version(monkeypatch):
+    """The sidecar registry row is versionless unless the host version is passed.
+
+    Core 0.22.2 writes ``version: null`` for sidecar rows; the ``--app-version``
+    flag landed later.  The adapter exports ``DCC_MCP_APP_VERSION`` (and, on
+    cores that support it, the flag) so a gateway can show ``maya@2027``
+    instead of ``maya@unknown``.
+    """
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured["cmd"] = list(cmd)
+        captured["kwargs"] = dict(kwargs)
+        return _FakeProc()
+
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
+    monkeypatch.setenv("DCC_MCP_GATEWAY_PORT", "0")
+
+    start_sidecar(
+        maya_pid=1234,
+        binary_override=Path("dcc-mcp-server"),
+        qt_port_override=45556,
+        app_version="2027",
+        start_qt_server_fn=lambda port: {
+            "host": "127.0.0.1",
+            "port": port,
+            "qt_binding": "fake-test-stub",
+        },
+    )
+
+    assert captured["kwargs"]["env"]["DCC_MCP_APP_VERSION"] == "2027"
+    assert _flag_value(captured["cmd"], "--app-version") == "2027"
+
+
+def test_start_sidecar_tolerates_core_without_app_version(monkeypatch):
+    """An old core raises TypeError for ``app_version``; the spawn must survive."""
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured["cmd"] = list(cmd)
+        captured["kwargs"] = dict(kwargs)
+        return _FakeProc()
+
+    from dcc_mcp_core.install_lifecycle import build_sidecar_command as real_build
+
+    def old_core_build(**kwargs):
+        if "app_version" in kwargs:
+            raise TypeError("build_sidecar_command() got an unexpected keyword argument 'app_version'")
+        return real_build(**kwargs)
+
+    monkeypatch.setattr("dcc_mcp_core.install_lifecycle.build_sidecar_command", old_core_build)
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
+    monkeypatch.setenv("DCC_MCP_GATEWAY_PORT", "0")
+
+    start_sidecar(
+        maya_pid=1234,
+        binary_override=Path("dcc-mcp-server"),
+        qt_port_override=45557,
+        app_version="2027",
+        start_qt_server_fn=lambda port: {
+            "host": "127.0.0.1",
+            "port": port,
+            "qt_binding": "fake-test-stub",
+        },
+    )
+
+    assert captured["kwargs"]["env"]["DCC_MCP_APP_VERSION"] == "2027"
+    assert "--app-version" not in captured["cmd"]
+
+
+def test_build_sidecar_command_compat_drops_every_unsupported_kwarg():
+    calls = []
+
+    def oldest_core_build(**kwargs):
+        calls.append(sorted(kwargs))
+        for name in ("app_version", "discovery_mcp_url"):
+            if name in kwargs:
+                raise TypeError("build_sidecar_command() got an unexpected keyword argument '{}'".format(name))
+        return {"success": True}
+
+    result = _supervisor._build_sidecar_command_compat(
+        oldest_core_build,
+        {"maya_pid": 1, "app_version": "2027", "discovery_mcp_url": "http://127.0.0.1:1/mcp"},
+    )
+
+    assert result == {"success": True}
+    assert calls[-1] == ["maya_pid"]
+    assert len(calls) == 3
+
+
+def test_build_sidecar_command_compat_reraises_unrelated_type_error():
+    def broken_build(**kwargs):
+        raise TypeError("unsupported operand type(s)")
+
+    with pytest.raises(TypeError, match="operand"):
+        _supervisor._build_sidecar_command_compat(broken_build, {"app_version": "2027"})
+
+
+def _spawn_with_metadata_file(monkeypatch, tmp_path, *, supported, build=None):
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured["cmd"] = list(cmd)
+        return _FakeProc()
+
+    monkeypatch.setattr(_supervisor, "sidecar_supports_metadata_file", lambda binary: supported)
+    if build is not None:
+        monkeypatch.setattr("dcc_mcp_core.install_lifecycle.build_sidecar_command", build)
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
+    monkeypatch.setenv("DCC_MCP_GATEWAY_PORT", "0")
+    metadata_file = tmp_path / "maya-1234.json"
+    handle = start_sidecar(
+        maya_pid=1234,
+        binary_override=Path("dcc-mcp-server"),
+        qt_port_override=45558,
+        metadata_file=metadata_file,
+        start_qt_server_fn=lambda port: {"host": "127.0.0.1", "port": port, "qt_binding": "fake-test-stub"},
+    )
+    return handle, captured["cmd"], metadata_file
+
+
+def test_start_sidecar_passes_metadata_file_when_supported(monkeypatch, tmp_path):
+    handle, cmd, metadata_file = _spawn_with_metadata_file(monkeypatch, tmp_path, supported=True)
+
+    assert _flag_value(cmd, "--metadata-file") == str(metadata_file)
+    assert handle.metadata_file == metadata_file
+
+
+def test_start_sidecar_skips_metadata_file_on_old_binary(monkeypatch, tmp_path):
+    handle, cmd, _ = _spawn_with_metadata_file(monkeypatch, tmp_path, supported=False)
+
+    assert "--metadata-file" not in cmd
+    assert handle.metadata_file is None
+
+
+def test_start_sidecar_skips_metadata_file_on_old_core_python(monkeypatch, tmp_path):
+    from dcc_mcp_core.install_lifecycle import build_sidecar_command as fake_build
+
+    def old_core_build(**kwargs):
+        if "metadata_file" in kwargs:
+            raise TypeError("build_sidecar_command() got an unexpected keyword argument 'metadata_file'")
+        return fake_build(**kwargs)
+
+    handle, cmd, _ = _spawn_with_metadata_file(monkeypatch, tmp_path, supported=True, build=old_core_build)
+
+    assert "--metadata-file" not in cmd
+    assert handle.metadata_file is None
+
+
+def test_caller_metadata_file_in_extra_args_is_left_alone(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured["cmd"] = list(cmd)
+        return _FakeProc()
+
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
+    monkeypatch.setenv("DCC_MCP_GATEWAY_PORT", "0")
+    custom = str(tmp_path / "custom.json")
+
+    handle = start_sidecar(
+        maya_pid=1234,
+        binary_override=Path("dcc-mcp-server"),
+        qt_port_override=45559,
+        extra_args=["--metadata-file", custom],
+        start_qt_server_fn=lambda port: {"host": "127.0.0.1", "port": port, "qt_binding": "fake-test-stub"},
+    )
+
+    assert _flag_value(captured["cmd"], "--metadata-file") == custom
+    assert handle.metadata_file is None
 
 
 def test_start_sidecar_omits_invalid_instance_id(monkeypatch):
