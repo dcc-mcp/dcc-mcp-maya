@@ -5,9 +5,8 @@ process, so keys only the adapter can observe (Maya 2027's native MCP bridge
 state) cannot reach the row through the in-process server.  dcc-mcp-core
 closes that gap with ``sidecar --metadata-file``: the adapter atomically
 replaces one JSON file and the sidecar merges the validated ``native_mcp_*``
-keys into its row on every heartbeat.  Nothing here waits on the sidecar, and
-the file is written from the reporter's existing refresh points, so the
-channel adds no main-thread polling.
+keys into its row on every heartbeat. The reporter queues snapshots at its
+existing refresh points and a worker performs the file I/O.
 
 Support is detected, never assumed: the flag is passed only when the
 installed binary lists it in ``sidecar --help``, and the sink is attached
@@ -24,7 +23,11 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
+from uuid import uuid4
+
+if TYPE_CHECKING:
+    from dcc_mcp_maya._native_bridge import NativeMcpState
 
 __all__ = [
     "METADATA_FILE_FLAG",
@@ -39,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 METADATA_FILE_FLAG = "--metadata-file"
 
-_FILE_PATTERN = re.compile(r"^maya-(\d+)\.json$")
+_FILE_PATTERN = re.compile(r"^maya-(\d+)(?:-[0-9a-f]{32})?\.json$")
 _HELP_TIMEOUT_SECS = 5.0
 _CREATE_NO_WINDOW = 0x08000000
 _support_cache: Dict[str, bool] = {}
@@ -86,7 +89,7 @@ def _probe_help(binary: str, run: Callable[..., Any]) -> bool:
 
 
 def resolve_native_mcp_metadata_file(maya_pid: int, *, reporter: Any = None) -> Optional[Path]:
-    """Return this Maya process's metadata file path, or ``None`` when disabled.
+    """Allocate a path for one sidecar launch, or ``None`` when disabled.
 
     ``DCC_MCP_MAYA_NATIVE_MCP_REPORT=0`` disables the native MCP reporter and
     therefore the channel; no flag is passed to the sidecar in that case.
@@ -97,7 +100,8 @@ def resolve_native_mcp_metadata_file(maya_pid: int, *, reporter: Any = None) -> 
         reporter = _native_mcp_reporter.get_reporter()
     if not reporter.enabled:
         return None
-    return _metadata_dir() / "maya-{0}.json".format(int(maya_pid))
+    # A retiring writer may still be completing an atomic replacement.
+    return _metadata_dir() / "maya-{0}-{1}.json".format(int(maya_pid), uuid4().hex)
 
 
 def _metadata_dir() -> Path:
@@ -109,7 +113,7 @@ def sweep_orphan_metadata_files(
     *,
     pid_alive: Optional[Callable[[int], bool]] = None,
 ) -> int:
-    """Delete ``maya-<pid>.json`` files whose Maya process is gone.
+    """Delete adapter metadata files whose Maya process is gone.
 
     A Maya that crashes or is killed never runs the sink's cleanup; its
     sidecar exits with it, so the file is inert but would accumulate.  Only
@@ -139,32 +143,53 @@ def sweep_orphan_metadata_files(
 class NativeMcpSidecarMetadataSink:
     """Mirror native MCP reporter samples into the sidecar metadata file.
 
-    Each sample carries its ``probe_seq`` as the file ``seq``, matching the
-    sidecar's "strictly increasing per writer" rule; older or duplicate
-    samples are dropped here so the file never moves backwards.  A failed
-    write is logged at debug level and retried with the next sample.
+    The worker writes the latest pending sample. All samples carry the full
+    contract, so dropping intermediate samples also preserves removals.
     """
 
     def __init__(self, path: Any, reporter: Any, writer: MetadataWriter) -> None:
         self._path = Path(path)
         self._reporter = reporter
         self._writer = writer
-        self._lock = threading.Lock()
+        self._condition = threading.Condition()
+        self._pending: Optional[NativeMcpState] = None
         self._last_seq = -1
         self._closed = False
+        self._worker = threading.Thread(target=self._run, name="dcc-mcp-maya-metadata", daemon=True)
+        self._worker.start()
         reporter.add_listener(self.publish)
 
     @property
     def path(self) -> Path:
         return self._path
 
-    def publish(self, state: Any) -> None:
-        """Write *state* unless it is older than the last written sample."""
-        from dcc_mcp_maya._native_mcp_reporter import NativeMcpReporter  # noqa: PLC0415
-
-        with self._lock:
+    def publish(self, state: NativeMcpState) -> None:
+        """Queue a sample without waiting for a pending write."""
+        with self._condition:
             if self._closed or state.probe_seq <= self._last_seq:
                 return
+            self._last_seq = state.probe_seq
+            self._pending = state
+            self._condition.notify()
+
+    def close(self) -> None:
+        """Detach and let the worker remove its file after any in-flight write."""
+        self._reporter.remove_listener(self.publish)
+        with self._condition:
+            self._closed = True
+            self._pending = None
+            self._condition.notify()
+
+    def _run(self) -> None:
+        from dcc_mcp_maya._native_mcp_reporter import NativeMcpReporter  # noqa: PLC0415
+
+        while True:
+            with self._condition:
+                self._condition.wait_for(lambda: self._closed or self._pending is not None)
+                if self._closed:
+                    break
+                state, self._pending = self._pending, None
+            assert state is not None
             try:
                 self._writer(
                     self._path,
@@ -172,26 +197,13 @@ class NativeMcpSidecarMetadataSink:
                     state.probe_seq,
                     probed_at_unix=state.probed_at_unix,
                 )
-            except Exception as exc:  # noqa: BLE001 - the channel is best effort
+            except Exception as exc:  # noqa: BLE001 - the next sample supersedes this one
                 logger.debug("sidecar metadata file write failed: %s", exc)
-                return
-            self._last_seq = state.probe_seq
 
-    def close(self) -> None:
-        """Stop mirroring and remove the file; later calls are no-ops.
-
-        A repeated call must not delete a file a replacement sink has since
-        written at the same per-process path.
-        """
-        self._reporter.remove_listener(self.publish)
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-            try:
-                self._path.unlink()
-            except OSError:
-                pass
+        try:
+            self._path.unlink()
+        except OSError:
+            pass
 
 
 def attach_native_mcp_sink(
@@ -202,8 +214,7 @@ def attach_native_mcp_sink(
 ) -> Optional[NativeMcpSidecarMetadataSink]:
     """Start mirroring native MCP state into *path*; ``None`` when unavailable.
 
-    The current state is written immediately so the sidecar row carries the
-    contract from its first heartbeat after attach.
+    The current state is queued immediately for the sidecar's next heartbeat.
     """
     if reporter is None:
         from dcc_mcp_maya import _native_mcp_reporter  # noqa: PLC0415

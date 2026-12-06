@@ -165,10 +165,10 @@ Where the keys appear:
   adapter stages the keys into `instance_metadata` and pushes them with
   `update_gateway_metadata`. In the default GUI setup the row belongs to the
   per-DCC sidecar: when the installed `dcc-mcp-server sidecar --help` lists
-  `--metadata-file`, the adapter passes a per-process file
-  (`<temp>/dcc-mcp/sidecar-metadata/maya-<pid>.json`) and atomically rewrites
-  it on every new sample; the sidecar validates the keys and merges them on
-  its next heartbeat. Older cores skip the flag silently and the row carries
+  `--metadata-file`, the adapter passes a file unique to that sidecar launch.
+  A background worker writes the latest pending sample atomically, so Maya's
+  main thread does not wait for disk I/O. The sidecar validates the keys and
+  merges them on its next heartbeat. Older cores skip the flag silently and the row carries
   no `native_mcp_*` keys. Files left by crashed Maya processes are removed
   the next time a sidecar starts.
 

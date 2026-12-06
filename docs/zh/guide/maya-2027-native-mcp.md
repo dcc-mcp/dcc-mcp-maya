@@ -158,8 +158,8 @@ Maya 没有 bridge 状态事件，但 Autodesk 自己的开关流程在每次打
 - **FileRegistry 行 metadata**：进程内服务拥有注册行时，适配器把键写入
   `instance_metadata` 并通过 `update_gateway_metadata` 推送。默认 GUI 配置下
   注册行属于 per-DCC sidecar：当已安装的 `dcc-mcp-server sidecar --help` 列出
-  `--metadata-file` 时，适配器传入按进程区分的文件
-  （`<temp>/dcc-mcp/sidecar-metadata/maya-<pid>.json`），每有新样本就原子重写；
+  `--metadata-file` 时，适配器为每次 sidecar 启动分配独立文件。后台线程原子写入
+  最新待发布的样本，Maya 主线程无需等待磁盘写入。
   sidecar 校验后在下一次 heartbeat 合并。旧版 core 会静默跳过该参数，注册行
   不含 `native_mcp_*` 键。崩溃的 Maya 留下的文件会在下次启动 sidecar 时清理。
 
