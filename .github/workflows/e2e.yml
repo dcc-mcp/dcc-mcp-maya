@@ -76,21 +76,30 @@ jobs:
           # Install dev/test extras only; dcc_mcp_maya itself is tested via
           # the packaged .mod module (not pip-installed source).
           mayapy -m pip install "pytest>=7" pytest-cov pytest-mock pyyaml "tomli; python_version<'3.11'"
+          # Older Maya images ship stale CA roots; the CLI installer fetch below
+          # uses this bundle via SSL_CERT_FILE.
+          mayapy -m pip install --quiet certifi
 
       - name: Install dccmcp CLI
         run: |
           # The direct-discovery contract exercises the published CLI as the
           # production registry/discovery entry point. This Mayapy container
-          # has no curl, so fetch the pinned installer with the host Python.
-          # Pin the release so the moving "latest" alias cannot break CI while
-          # release assets are still being uploaded.
+          # has no curl/wget, so fetch the pinned release binary with mayapy
+          # using certifi's CA bundle (older images ship stale roots).
           export DCC_MCP_INSTALL_DIR="$RUNNER_TEMP/dcc-mcp-bin"
-          python -c "
-          import sys, urllib.request
-          url = 'https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/v0.23.3/scripts/install-cli.sh'
-          sys.stdout.write(urllib.request.urlopen(url, timeout=30).read().decode('utf-8'))
-          " > "$RUNNER_TEMP/install-cli.sh"
-          bash "$RUNNER_TEMP/install-cli.sh" --version 0.23.3
+          mkdir -p "$DCC_MCP_INSTALL_DIR"
+          mayapy -c "
+          import ssl, urllib.request, certifi
+          base = 'https://github.com/dcc-mcp/dcc-mcp-cli/releases/download/v0.23.3'
+          ctx = ssl.create_default_context(cafile=certifi.where())
+          manifest = urllib.request.urlopen(base + '/dcc-mcp-update-manifest-linux-x86_64.json', timeout=30, context=ctx).read()
+          import json
+          url = json.loads(manifest)['dccmcp']['url']
+          data = urllib.request.urlopen(url, timeout=120, context=ctx).read()
+          with open('$DCC_MCP_INSTALL_DIR/dccmcp', 'wb') as fh:
+              fh.write(data)
+          "
+          chmod +x "$DCC_MCP_INSTALL_DIR/dccmcp"
           echo "$DCC_MCP_INSTALL_DIR" >> "$GITHUB_PATH"
 
       # ── Phase 1: Assemble the .mod module ──────────────────────────────
