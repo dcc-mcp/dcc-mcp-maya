@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from dcc_mcp_maya._plugin_dispatcher import (
-    BACKEND_INLINE_STANDALONE,
+    BACKEND_STANDALONE,
     PluginDispatcherError,
     resolve_embedded_plugin_startup,
     resolve_plugin_host_startup,
@@ -22,7 +22,7 @@ from dcc_mcp_maya._plugin_dispatcher import (
 class TestResolveEmbeddedPluginStartup:
     """The plug-in never drives a host dispatcher off Maya's main thread."""
 
-    def test_batch_load_runs_inline_without_host_dispatcher(self):
+    def test_batch_load_uses_cooperative_standalone_without_host_dispatcher(self):
         host_startup = MagicMock(name="resolve_plugin_host_startup")
         with patch.dict(resolve_embedded_plugin_startup.__globals__, {"resolve_plugin_host_startup": host_startup}):
             startup = resolve_embedded_plugin_startup(is_batch=True)
@@ -31,7 +31,7 @@ class TestResolveEmbeddedPluginStartup:
         assert startup.dispatcher is None
         assert startup.host is None
         assert startup.ui_pump is None
-        assert startup.backend == BACKEND_INLINE_STANDALONE
+        assert startup.backend == BACKEND_STANDALONE
 
     def test_interactive_load_keeps_main_loop_host_dispatcher(self):
         expected = MagicMock(name="startup")

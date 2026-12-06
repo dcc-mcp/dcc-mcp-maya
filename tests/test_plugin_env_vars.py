@@ -733,11 +733,11 @@ class TestPluginDispatcherFallback:
         _, kwargs = dcc_mcp_maya.start_server.call_args
         assert kwargs["host_dispatcher"] is ui_dispatcher
 
-    def test_batch_start_runs_inline_without_background_host(self, plugin_module, mock_maya_modules, monkeypatch):
+    def test_batch_start_uses_standalone_without_background_host(self, plugin_module, mock_maya_modules, monkeypatch):
         """Batch loads must not tick a host dispatcher off Maya's main thread.
 
         dcc-mcp-core >= 0.22.3 refuses ``HostAdapter.start()`` in background
-        mode; the plug-in instead lets ``start_server()`` run tools inline.
+        mode. The plug-in leaves standalone dispatcher selection to ``start_server()``.
         """
         mock_maya_modules.cmds.about.side_effect = lambda **kwargs: True if kwargs.get("batch") else "2025"
         import dcc_mcp_maya
