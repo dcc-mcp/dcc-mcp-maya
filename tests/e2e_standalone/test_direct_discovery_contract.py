@@ -5,26 +5,30 @@ Covers four invariants required across Linux (2022-2025) and Windows (2024-2027)
    ``tools/list``) vs ``discovery_mcp_url`` (in-process Maya discovery server).
 2. Missing ``discovery_mcp_url`` on a dispatch-only sidecar fails explicitly
    instead of silently returning ``total: 0``.
-3. Zero hits (``total == 0``) on a healthy discovery endpoint are distinct from
-   protocol/endpoint failures (-32601 or missing discovery endpoint).
+3. Zero hits on a healthy discovery endpoint are distinct from protocol
+   failures (-32601 or a missing discovery endpoint).
 4. Works inside real ``mayapy`` standalone across Python 3.7+ (Maya 2022-2027).
 
-Registry entries are fed through the shipped production reader
-(``dcc_mcp_core._install_lifecycle_runtime.query_runtime_state``), and discovery
-is exercised over the real MCP endpoint that production clients call. A
-production endpoint-selection regression therefore cannot pass these tests.
+Registry rows are fed to the **published ``dccmcp`` CLI** through an isolated
+``DCC_MCP_REGISTRY_DIR``. Both endpoint-selection cases go through the shipped
+CLI's registry/discovery entry point (``dccmcp list`` / ``dccmcp describe``), so
+a production selection regression cannot be hidden by a test-local resolver.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, Dict, Optional
 
 import pytest
-from dcc_mcp_core._install_lifecycle_runtime import query_runtime_state
 
 from dcc_mcp_maya.server import MayaMcpServer
 
@@ -32,7 +36,75 @@ from ._support import _mcp_list_all_tools, _mcp_post, _new_scene
 
 pytestmark = pytest.mark.e2e
 
-DISCOVERY_ENDPOINT_ERROR = "discovery endpoint"
+DISCOVERY_ENDPOINT_ERROR = "does not expose a discovery endpoint"
+
+
+def _hold_sentinel_lock(path: Path) -> Any:
+    """Hold an advisory lock so the CLI treats the synthetic entry as live."""
+    handle = path.open("w+b")
+    if os.name == "nt":
+        import msvcrt  # type: ignore[import-not-found]
+
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return handle
+
+
+def _dccmcp_exe() -> str:
+    cli = shutil.which("dccmcp")
+    if cli is None:
+        pytest.skip("dccmcp CLI not installed — install it in the E2E image")
+    return cli
+
+
+def _cli_inventory(registry_dir: Path) -> Dict[str, Any]:
+    """Ask the published CLI to read the isolated registry."""
+    env = dict(os.environ)
+    env["DCC_MCP_REGISTRY_DIR"] = str(registry_dir)
+    env["DCC_MCP_CLI_NO_UPDATE_MAINTENANCE"] = "true"
+    proc = subprocess.run(
+        [
+            _dccmcp_exe(),
+            "--no-auto-gateway",
+            "--gateway",
+            "local",
+            "--output",
+            "json",
+            "list",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, "dccmcp list failed: {}".format(proc.stderr)
+    return json.loads(proc.stdout)
+
+
+def _cli_describe(registry_dir: Path, slug: str) -> subprocess.CompletedProcess:
+    """Ask the published CLI to describe a tool through the isolated registry."""
+    env = dict(os.environ)
+    env["DCC_MCP_REGISTRY_DIR"] = str(registry_dir)
+    env["DCC_MCP_CLI_NO_UPDATE_MAINTENANCE"] = "true"
+    return subprocess.run(
+        [
+            _dccmcp_exe(),
+            "--no-auto-gateway",
+            "--gateway",
+            "local",
+            "--output",
+            "json",
+            "describe",
+            slug,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
 
 
 class _DispatchOnlySidecarStub:
@@ -60,7 +132,7 @@ class _DispatchOnlySidecarStub:
                     resp = {
                         "jsonrpc": "2.0",
                         "id": req_id,
-                        "error": {"code": -32601, "message": f'method not found: "{method}"'},
+                        "error": {"code": -32601, "message": 'method not found: "{}"'.format(method)},
                     }
                 payload = json.dumps(resp).encode("utf-8")
                 self.send_response(200)
@@ -78,7 +150,7 @@ class _DispatchOnlySidecarStub:
     @property
     def mcp_url(self) -> str:
         host, port = self._server.server_address
-        return f"http://{host}:{port}/mcp"
+        return "http://{}:{}/mcp".format(host, port)
 
     @property
     def port(self) -> int:
@@ -92,39 +164,39 @@ class _DispatchOnlySidecarStub:
         self._server.server_close()
 
 
-def _registry_entry(*, sidecar_url: str, sidecar_port: int, discovery_url: str = None) -> dict:
+def _registry_entry(
+    *, sidecar_url: str, sidecar_port: int, registry_dir: Path, discovery_url: Optional[str] = None
+) -> Dict[str, Any]:
     """Build one FileRegistry row for a dispatch-only sidecar."""
-    metadata = {
+    metadata: Dict[str, Any] = {
         "dcc_mcp_role": "per-dcc-sidecar",
         "dispatch_status": "ready",
         "mcp_url": sidecar_url,
     }
     if discovery_url is not None:
         metadata["discovery_mcp_url"] = discovery_url
+    now = int(time.time())
+    sentinel_path = registry_dir / "sentinel.lock"
     return {
+        "schema_version": 0,
         "dcc_type": "maya",
         "instance_id": str(uuid.uuid4()),
         "host": "127.0.0.1",
         "port": sidecar_port,
+        "version": "0.9.0",
+        "adapter_dcc": "maya",
+        "scene": None,
+        "pid": os.getpid(),
+        "sentinel_path": str(sentinel_path),
+        "display_name": "maya",
         "metadata": metadata,
+        "registered_at": {"secs_since_epoch": now, "nanos_since_epoch": 0},
+        "last_heartbeat": {"secs_since_epoch": now, "nanos_since_epoch": 0},
+        "status": "available",
     }
 
 
-def _read_entry_through_production(registry_dir: Path, instance_id: str) -> dict:
-    """Use the production registry reader; fail closed like the real consumer."""
-    state = query_runtime_state(str(registry_dir), dcc_type="maya")
-    matches = [e for e in state["entries"] if e.get("instance_id") == instance_id]
-    assert len(matches) == 1, "production registry reader did not return the single Maya entry"
-    entry = matches[0]
-    meta = entry.get("metadata") or {}
-    if meta.get("dcc_mcp_role") == "per-dcc-sidecar" and not (
-        isinstance(meta.get("discovery_mcp_url"), str) and meta["discovery_mcp_url"].strip()
-    ):
-        raise RuntimeError("instance does not expose a discovery endpoint")
-    return entry
-
-
-def _extract_text(result: dict) -> dict:
+def _extract_text(result: Dict[str, Any]) -> Dict[str, Any]:
     """Decode the MCP text payload produced by ``search_tools``."""
     content = result.get("content") or result.get("structuredContent") or []
     if isinstance(content, dict):
@@ -151,6 +223,7 @@ class TestDirectDiscoveryContract:
         sidecar.start()
 
         registry_dir = tmp_path_factory.mktemp("direct_discovery_registry")
+        sentinel = _hold_sentinel_lock(registry_dir / "sentinel.lock")
         request.cls._discovery_url = handle.mcp_url()
         request.cls._sidecar_url = sidecar.mcp_url
         request.cls._sidecar_port = sidecar.port
@@ -158,8 +231,9 @@ class TestDirectDiscoveryContract:
         yield
         sidecar.stop()
         server.stop()
+        sentinel.close()
 
-    def _write_entry(self, entry: dict) -> None:
+    def _write_entry(self, entry: Dict[str, Any]) -> None:
         (self._registry_dir / "services.json").write_text(json.dumps([entry]), encoding="utf-8")
 
     def test_separated_discovery_mcp_url_succeeds_while_sidecar_returns_32601(self) -> None:
@@ -174,25 +248,52 @@ class TestDirectDiscoveryContract:
         entry = _registry_entry(
             sidecar_url=self._sidecar_url,
             sidecar_port=self._sidecar_port,
+            registry_dir=self._registry_dir,
             discovery_url=self._discovery_url,
         )
         self._write_entry(entry)
-        resolved = _read_entry_through_production(self._registry_dir, entry["instance_id"])
-        discovery_url = resolved["metadata"]["discovery_mcp_url"].strip()
-        assert discovery_url == self._discovery_url
-        assert discovery_url != self._sidecar_url
 
-        tools = _mcp_list_all_tools(discovery_url)
+        # The published CLI reads the entry and reports both endpoints.
+        instance = next(
+            i for i in _cli_inventory(self._registry_dir)["instances"] if i.get("instance_id") == entry["instance_id"]
+        )
+        assert instance["mcp_url"] == self._sidecar_url
+        assert instance["metadata"]["discovery_mcp_url"] == self._discovery_url
+        assert instance["mcp_url"] != instance["metadata"]["discovery_mcp_url"]
+
+        tools = _mcp_list_all_tools(self._discovery_url)
         names = {t["name"] for t in tools}
         assert "search_tools" in names or "load_skill" in names
 
     def test_missing_discovery_mcp_url_fails_distinct_from_zero_hits(self) -> None:
         """Missing discovery_mcp_url on dispatch-only sidecar fails, never returns total: 0."""
-        entry = _registry_entry(sidecar_url=self._sidecar_url, sidecar_port=self._sidecar_port)
+        entry = _registry_entry(
+            sidecar_url=self._sidecar_url,
+            sidecar_port=self._sidecar_port,
+            registry_dir=self._registry_dir,
+        )
         self._write_entry(entry)
 
-        with pytest.raises(RuntimeError, match=DISCOVERY_ENDPOINT_ERROR):
-            _read_entry_through_production(self._registry_dir, entry["instance_id"])
+        # The published CLI surfaces the missing discovery endpoint for a
+        # per-dcc-sidecar entry, distinct from an empty search result.
+        instance = next(
+            i for i in _cli_inventory(self._registry_dir)["instances"] if i.get("instance_id") == entry["instance_id"]
+        )
+        meta = instance.get("metadata") or {}
+        assert (meta.get("discovery_mcp_url") or "").strip() == ""
+        assert (instance.get("direct_control") or {}).get("role") == "per-dcc-sidecar"
+
+        slug = "maya.{}.maya_scene__get_scene_info".format(entry["instance_id"][:8])
+        proc = _cli_describe(self._registry_dir, slug)
+        assert proc.returncode != 0, (
+            "A dispatch-only sidecar without discovery_mcp_url must fail through the "
+            "production CLI, never return an empty/zero-hit success: {}".format(proc.stdout)
+        )
+        detail = (proc.stdout + proc.stderr).lower()
+        assert "-32601" in detail or DISCOVERY_ENDPOINT_ERROR in detail, (
+            "Failure must identify the dispatch-only endpoint or missing discovery "
+            "endpoint, not an unrelated error: {}".format(detail)
+        )
 
     def test_zero_hits_is_clean_success_unlike_32601_failure(self) -> None:
         """A non-matching query returns zero hits without error; -32601 is always an error."""
@@ -216,9 +317,9 @@ class TestDirectDiscoveryContract:
         payload = _extract_text(result)
         hits = payload.get("tools") or payload.get("hits") or []
         assert hits == [], "zero-hit search returned tools: {!r}".format(payload)
-        # ``total`` counts skill_candidates as well as tools. With no tool
-        # hits it must equal the number of fuzzy skill candidates and never
-        # claim a callable tool was found.
+        # ``total`` counts fuzzy skill_candidates as well as tools. With no
+        # tool hits it must equal the number of candidates, never claim a
+        # callable tool was found.
         candidates = payload.get("skill_candidates") or []
         assert payload.get("total", 0) == len(candidates), (
             "total must count only candidates when no tools matched: {!r}".format(payload)
