@@ -976,11 +976,16 @@ def _maybe_spawn_sidecar() -> bool:
 
 
 def _attach_sidecar_metadata_sink(handle) -> None:  # noqa: ANN001
-    """Mirror native MCP state into the sidecar row when the channel exists."""
+    """Mirror native MCP state into the sidecar row when the channel exists.
+
+    ``SidecarHandle.metadata_file`` is a :class:`~pathlib.Path` only when the
+    sidecar was launched with ``--metadata-file``; anything else means the
+    channel is unavailable.
+    """
     global _sidecar_metadata_sink
 
     metadata_file = getattr(handle, "metadata_file", None)
-    if metadata_file is None:
+    if not isinstance(metadata_file, Path):
         return
     try:
         from dcc_mcp_maya.sidecar._metadata import (  # noqa: PLC0415

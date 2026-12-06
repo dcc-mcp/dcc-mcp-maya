@@ -343,6 +343,44 @@ class TestSidecarUsesCoreRegistryDefaults:
         _, kwargs = sidecar_pkg.start_sidecar.call_args
         assert "registry_dir" not in kwargs
 
+    def test_metadata_sink_skipped_without_metadata_file(self, plugin_module, monkeypatch):
+        """No ``--metadata-file`` (older core, or a non-Path handle) means no sink."""
+        import dcc_mcp_maya.sidecar._metadata as metadata_mod
+
+        attach = MagicMock(name="attach_native_mcp_sink")
+        monkeypatch.setattr(metadata_mod, "attach_native_mcp_sink", attach)
+        sidecar_pkg = self._arm_plugin(plugin_module, monkeypatch)
+        sidecar_pkg.start_sidecar.return_value = MagicMock(metadata_file=None)
+
+        plugin_module._maybe_spawn_sidecar()
+        plugin_module._attach_sidecar_metadata_sink(MagicMock())
+
+        attach.assert_not_called()
+        assert plugin_module._sidecar_metadata_sink is None
+
+    def test_metadata_sink_attached_and_closed_with_sidecar(self, plugin_module, monkeypatch, tmp_path):
+        import dcc_mcp_maya.sidecar._metadata as metadata_mod
+
+        sink = MagicMock(name="sink")
+        attach = MagicMock(name="attach_native_mcp_sink", return_value=sink)
+        sweep = MagicMock(name="sweep_orphan_metadata_files")
+        monkeypatch.setattr(metadata_mod, "attach_native_mcp_sink", attach)
+        monkeypatch.setattr(metadata_mod, "sweep_orphan_metadata_files", sweep)
+        metadata_file = tmp_path / "maya-1234.json"
+        sidecar_pkg = self._arm_plugin(plugin_module, monkeypatch)
+        sidecar_pkg.start_sidecar.return_value = MagicMock(metadata_file=metadata_file)
+
+        plugin_module._maybe_spawn_sidecar()
+
+        sweep.assert_called_once_with(tmp_path)
+        attach.assert_called_once_with(metadata_file)
+        assert plugin_module._sidecar_metadata_sink is sink
+
+        plugin_module._stop_sidecar_if_running()
+
+        sink.close.assert_called_once_with()
+        assert plugin_module._sidecar_metadata_sink is None
+
     def test_sidecar_default_disables_in_process_gateway_port(self, plugin_module, monkeypatch):
         """Gateway election must run in the sidecar binary by default."""
         monkeypatch.delenv("DCC_MCP_MAYA_SIDECAR", raising=False)
