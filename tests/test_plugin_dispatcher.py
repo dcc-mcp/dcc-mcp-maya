@@ -123,6 +123,36 @@ class TestResolvePluginHostStartup:
         assert detail["context"]["possible_solutions"]
 
 
+def _plugin_adapter_modules(startup):
+    """Build a self-contained ``dcc_mcp_maya`` module tree for plugin startup tests.
+
+    The plugin resolves its dispatcher helpers through ``import`` at call time.
+    Injecting dedicated fake modules into ``sys.modules`` keeps the test from
+    ever reaching the real host adapter (whose ``start()`` requires a live Qt
+    application) regardless of import order in the wider test suite.
+    """
+    adapter = types.ModuleType("dcc_mcp_maya._plugin_dispatcher")
+    adapter.resolve_plugin_host_startup = MagicMock(return_value=startup)
+    adapter.resolve_embedded_plugin_startup = MagicMock(return_value=startup)
+    adapter.install_plugin_host_startup = MagicMock()
+    adapter.PluginDispatcherError = type("PluginDispatcherError", (RuntimeError,), {})
+
+    hygiene = types.ModuleType("dcc_mcp_maya._maya_commandport_hygiene")
+    hygiene.configure_commandport_hygiene = MagicMock()
+
+    package = types.ModuleType("dcc_mcp_maya")
+    package.__path__ = []
+    package.start_server = MagicMock(return_value=MagicMock())
+    package._plugin_dispatcher = adapter
+    package._maya_commandport_hygiene = hygiene
+
+    return {
+        "dcc_mcp_maya": package,
+        "dcc_mcp_maya._plugin_dispatcher": adapter,
+        "dcc_mcp_maya._maya_commandport_hygiene": hygiene,
+    }, package.start_server
+
+
 class TestPluginStartHostLifecycle:
     def test_start_impl_skips_host_start_in_batch_mode(self, monkeypatch):
         import importlib.util
@@ -145,6 +175,8 @@ class TestPluginStartHostLifecycle:
         dispatcher = MagicMock(name="BlockingDispatcher")
         startup = MagicMock(dispatcher=dispatcher, host=host, ui_pump=None, backend="core-rust")
 
+        adapter_modules, start_server = _plugin_adapter_modules(startup)
+        modules.update(adapter_modules)
         with patch.dict(sys.modules, modules):
             spec = importlib.util.spec_from_file_location("_dcc_mcp_maya_plugin_batch_test", plugin_path)
             mod = importlib.util.module_from_spec(spec)
@@ -164,10 +196,7 @@ class TestPluginStartHostLifecycle:
                     },
                 )
                 monkeypatch.setattr(mod, "_post_start", lambda _cfg: True)
-                with patch("dcc_mcp_maya._plugin_dispatcher.resolve_plugin_host_startup", return_value=startup), patch(
-                    "dcc_mcp_maya._plugin_dispatcher.install_plugin_host_startup"
-                ), patch("dcc_mcp_maya.start_server", return_value=MagicMock()) as start_server:
-                    mod._start_impl()
+                mod._start_impl()
                 start_server.assert_called_once()
                 host.start.assert_not_called()
             finally:
@@ -194,6 +223,8 @@ class TestPluginStartHostLifecycle:
         dispatcher = MagicMock(name="QueueDispatcher")
         startup = MagicMock(dispatcher=dispatcher, host=host, ui_pump=None, backend="core-rust")
 
+        adapter_modules, start_server = _plugin_adapter_modules(startup)
+        modules.update(adapter_modules)
         with patch.dict(sys.modules, modules):
             spec = importlib.util.spec_from_file_location("_dcc_mcp_maya_plugin_gui_test", plugin_path)
             mod = importlib.util.module_from_spec(spec)
@@ -213,10 +244,7 @@ class TestPluginStartHostLifecycle:
                     },
                 )
                 monkeypatch.setattr(mod, "_post_start", lambda _cfg: True)
-                with patch("dcc_mcp_maya._plugin_dispatcher.resolve_plugin_host_startup", return_value=startup), patch(
-                    "dcc_mcp_maya._plugin_dispatcher.install_plugin_host_startup"
-                ), patch("dcc_mcp_maya.start_server", return_value=MagicMock()) as start_server:
-                    mod._start_impl()
+                mod._start_impl()
                 start_server.assert_called_once()
                 host.start.assert_called_once_with()
             finally:
