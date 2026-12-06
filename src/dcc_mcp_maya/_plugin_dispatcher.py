@@ -199,27 +199,25 @@ def resolve_plugin_host_startup(is_batch: bool) -> PluginHostStartup:
     )
 
 
-#: Backend label for batch plug-in loads that run tools inline.
-BACKEND_INLINE_STANDALONE = "inline-standalone"
+#: Backend label for batch plug-in loads that use the cooperative dispatcher.
+BACKEND_STANDALONE = "cooperative-standalone"
 
 
 def resolve_embedded_plugin_startup(is_batch: bool) -> PluginHostStartup:
     """Resolve dispatcher wiring for the Maya plug-in (``initializePlugin``).
 
     Unlike :mod:`dcc_mcp_maya.maya_bootstrap`, a plug-in loaded into a
-    ``mayapy`` / batch session does not own the main thread: the caller's
-    script keeps it.  A host dispatcher would then have to be ticked from a
-    background thread, which dcc-mcp-core refuses (``HostAdapter.start()``
-    in background mode) because Maya APIs need the main thread.  Batch loads
-    therefore attach no host dispatcher, so ``start_server()`` installs
-    :class:`~dcc_mcp_maya.dispatcher.MayaStandaloneDispatcher` and runs each
-    tool inline in the calling request, the same path as a direct
-    ``start_server()`` call from ``mayapy``.  Interactive sessions keep the
-    host dispatcher driven by Maya's Qt main loop.
+    ``mayapy`` / batch session shares the caller's main thread. Batch loads
+    let ``start_server()`` install the cooperative
+    :class:`~dcc_mcp_maya.dispatcher.MayaStandaloneDispatcher`. It executes
+    scene work inline on the main thread and queues it when called from HTTP
+    workers. For a headless HTTP service whose main-thread pump is managed by
+    the adapter, start ``mayapy -m dcc_mcp_maya``. Interactive sessions use
+    Maya's Qt main loop to drive the host dispatcher.
     """
     if is_batch:
-        logger.debug("plugin host dispatcher: inline standalone execution (batch)")
-        return PluginHostStartup(dispatcher=None, backend=BACKEND_INLINE_STANDALONE)
+        logger.debug("plugin host dispatcher: cooperative standalone execution (batch)")
+        return PluginHostStartup(dispatcher=None, backend=BACKEND_STANDALONE)
     return resolve_plugin_host_startup(is_batch=False)
 
 
