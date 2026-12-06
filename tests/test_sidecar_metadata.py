@@ -187,6 +187,21 @@ def test_close_detaches_and_removes_file(tmp_path):
     assert writer.calls == []
 
 
+def test_repeated_close_keeps_replacement_sink_file(tmp_path):
+    path = tmp_path / "m.json"
+    path.write_text("{}", encoding="ascii")
+    first = _metadata.NativeMcpSidecarMetadataSink(path, _reporter(), _RecordingWriter())
+    first.close()
+
+    path.write_text('{"seq": 2}', encoding="ascii")
+    replacement = _metadata.NativeMcpSidecarMetadataSink(path, _reporter(), _RecordingWriter())
+    first.close()
+
+    assert path.read_text(encoding="ascii") == '{"seq": 2}'
+    replacement.close()
+    assert not path.exists()
+
+
 def test_attach_writes_current_state_immediately(tmp_path):
     writer = _RecordingWriter()
 

@@ -178,9 +178,15 @@ class NativeMcpSidecarMetadataSink:
             self._last_seq = state.probe_seq
 
     def close(self) -> None:
-        """Stop mirroring and remove the file; safe to call more than once."""
+        """Stop mirroring and remove the file; later calls are no-ops.
+
+        A repeated call must not delete a file a replacement sink has since
+        written at the same per-process path.
+        """
         self._reporter.remove_listener(self.publish)
         with self._lock:
+            if self._closed:
+                return
             self._closed = True
             try:
                 self._path.unlink()

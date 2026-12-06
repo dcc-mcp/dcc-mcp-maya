@@ -291,6 +291,29 @@ def test_start_sidecar_skips_metadata_file_on_old_core_python(monkeypatch, tmp_p
     assert handle.metadata_file is None
 
 
+def test_caller_metadata_file_in_extra_args_is_left_alone(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured["cmd"] = list(cmd)
+        return _FakeProc()
+
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
+    monkeypatch.setenv("DCC_MCP_GATEWAY_PORT", "0")
+    custom = str(tmp_path / "custom.json")
+
+    handle = start_sidecar(
+        maya_pid=1234,
+        binary_override=Path("dcc-mcp-server"),
+        qt_port_override=45559,
+        extra_args=["--metadata-file", custom],
+        start_qt_server_fn=lambda port: {"host": "127.0.0.1", "port": port, "qt_binding": "fake-test-stub"},
+    )
+
+    assert _flag_value(captured["cmd"], "--metadata-file") == custom
+    assert handle.metadata_file is None
+
+
 def test_start_sidecar_omits_invalid_instance_id(monkeypatch):
     captured = {}
 

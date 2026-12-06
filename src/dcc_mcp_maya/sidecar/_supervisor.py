@@ -365,6 +365,7 @@ def start_sidecar(
         raise SidecarSpawnError("failed to build sidecar launch command ({0}): {1}".format(reason, message))
 
     cmd = list(launch_contract["command"])
+    passed_metadata_file = _passed_metadata_file(cmd, metadata_file)
     spawn_env.update(dict(launch_contract.get("environment", {}).get("set", {})))
     spawn_env[ENV_GATEWAY_REMOTE_HOST] = gateway_remote_host
     spawn_env[ENV_GATEWAY_REMOTE_PORT] = str(gateway_remote_port)
@@ -405,7 +406,7 @@ def start_sidecar(
         extra_env=dict(extra_env or {}),
         stdout_path=stdio.get("stdout_path"),
         stderr_path=stdio.get("stderr_path"),
-        metadata_file=Path(metadata_file) if METADATA_FILE_FLAG in cmd else None,
+        metadata_file=passed_metadata_file,
     )
 
 
@@ -461,6 +462,21 @@ def stop_sidecar(
 
 
 _OPTIONAL_LAUNCH_KWARGS = ("app_version", "discovery_mcp_url", "metadata_file")
+
+
+def _passed_metadata_file(cmd: list, metadata_file: Optional[Path]) -> Optional[Path]:
+    """Return *metadata_file* only when ``cmd`` passes exactly that file.
+
+    A ``--metadata-file`` supplied by the caller through ``extra_args`` is
+    theirs to manage, so the adapter does not attach its own writer to it.
+    """
+    if metadata_file is None:
+        return None
+    expected = str(metadata_file)
+    for index, arg in enumerate(cmd[:-1]):
+        if arg == METADATA_FILE_FLAG and cmd[index + 1] == expected:
+            return Path(metadata_file)
+    return None
 
 
 def _build_sidecar_command_compat(build_fn, launch_kwargs: dict) -> dict:
