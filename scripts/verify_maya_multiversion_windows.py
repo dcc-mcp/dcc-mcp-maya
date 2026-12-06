@@ -5,12 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 DEFAULT_REQUIRED_VERSIONS = ("2024", "2025", "2026", "2027")
@@ -123,7 +123,7 @@ def verify_version(
             "import maya.standalone\n"
             "maya.standalone.initialize(name='python')\n"
             "from dcc_mcp_maya.headless import serve_headless\n"
-            f"serve_headless(port=0, gateway_port={19880 + (int(version) % 100)}, registry_dir=os.environ['DCC_MCP_REGISTRY_DIR'])\n"
+            "serve_headless(port=0, gateway_port=0, registry_dir=os.environ['DCC_MCP_REGISTRY_DIR'])\n"
         ),
         encoding="utf-8",
     )
@@ -241,6 +241,10 @@ def verify_version(
             expect_ok=False,
         )
         assert neg_proc.returncode != 0, "Missing discovery_mcp_url must fail closed"
+        assert "discovery" in (neg_proc.stderr + neg_proc.stdout).lower(), (
+            "Failure must name the missing discovery endpoint, not an unrelated error: "
+            f"{neg_proc.stderr}\n{neg_proc.stdout}"
+        )
 
         record["stage"] = "full_acceptance"
         record["passed"] = True
@@ -277,10 +281,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         tmp_base.mkdir(parents=True, exist_ok=True)
     work_root = Path(tempfile.mkdtemp(prefix="dmwg_", dir=str(tmp_base)))
     try:
-        results = [
-            verify_version(v, cli_exe=args.cli_exe, pythonpath=args.pythonpath, work_root=work_root)
-            for v in required
-        ]
+        results = []
+        for version in required:
+            try:
+                results.append(
+                    verify_version(
+                        version,
+                        cli_exe=args.cli_exe,
+                        pythonpath=args.pythonpath,
+                        work_root=work_root,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 - keep the receipt complete
+                results.append(
+                    {
+                        "maya_version": version,
+                        "stage": "unexpected_error",
+                        "passed": False,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                )
     finally:
         shutil.rmtree(work_root, ignore_errors=True)
 

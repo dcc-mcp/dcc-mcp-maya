@@ -32,11 +32,15 @@ jobs:
 
       - name: Run isolated Windows multi-version Maya gate
         shell: pwsh
+        env:
+          MAYAGATE_REQUIRED_VERSIONS: ${{ inputs.required_versions }}
+          MAYAGATE_PYTHONPATH: ${{ inputs.maya_pythonpath }}
+          MAYAGATE_REPORT: ${{ runner.temp }}/windows-maya-gate-report.json
         run: |
           python scripts/verify_maya_multiversion_windows.py `
-            --required-versions "${{ inputs.required_versions }}" `
-            --pythonpath "${{ inputs.maya_pythonpath }}" `
-            --report-json "${{ runner.temp }}/windows-maya-gate-report.json"
+            --required-versions $env:MAYAGATE_REQUIRED_VERSIONS `
+            --pythonpath $env:MAYAGATE_PYTHONPATH `
+            --report-json $env:MAYAGATE_REPORT
 
       - name: Upload Windows Maya acceptance receipt
         if: always()
