@@ -632,7 +632,13 @@ def _start_impl() -> None:
     try:
         _handle = dcc_mcp_maya.start_server(host_dispatcher=_host_dispatcher, **cfg)
         if _host is not None:
-            _host.start()
+            if not is_batch and not _host.is_background():
+                _host.start()
+            else:
+                logger.debug(
+                    "Skipping MayaHost.start() in background/batch mode; "
+                    "call run_headless() on the main thread to pump host dispatch."
+                )
     except Exception as exc:
         _record_bootstrap_stage("registry_registration", "failed", error_type=type(exc).__name__)
         logger.error("Failed to start MCP server: %s", exc)

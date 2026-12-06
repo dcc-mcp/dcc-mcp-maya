@@ -6,6 +6,7 @@ from __future__ import annotations
 # Import built-in modules
 import sys
 import types
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 # Import third-party modules
@@ -120,3 +121,103 @@ class TestResolvePluginHostStartup:
         assert detail["error"] == "dispatcher-unavailable"
         assert detail["context"]["core_version"] not in ("", "unknown")
         assert detail["context"]["possible_solutions"]
+
+
+class TestPluginStartHostLifecycle:
+    def test_start_impl_skips_host_start_in_batch_mode(self, monkeypatch):
+        import importlib.util
+
+        plugin_path = Path(__file__).resolve().parents[1] / "maya" / "plugin" / "dcc_mcp_maya_plugin.py"
+        fake_maya = MagicMock(name="maya")
+        fake_cmds = MagicMock(name="maya.cmds")
+        fake_maya.cmds = fake_cmds
+        fake_cmds.about.side_effect = lambda **kw: True if kw.get("batch") else "2024"
+        fake_om = MagicMock(name="maya.api.OpenMaya")
+        modules = {
+            "maya": fake_maya,
+            "maya.cmds": fake_cmds,
+            "maya.api": MagicMock(),
+            "maya.api.OpenMaya": fake_om,
+            "maya.utils": MagicMock(),
+        }
+        host = MagicMock(name="MayaHost")
+        host.is_background.return_value = True
+        dispatcher = MagicMock(name="BlockingDispatcher")
+        startup = MagicMock(dispatcher=dispatcher, host=host, ui_pump=None, backend="core-rust")
+
+        with patch.dict(sys.modules, modules):
+            spec = importlib.util.spec_from_file_location("_dcc_mcp_maya_plugin_batch_test", plugin_path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            try:
+                monkeypatch.setattr(mod, "_export_worker_env", lambda: None)
+                monkeypatch.setattr(mod, "_enable_faulthandler_for_plugin", lambda: None)
+                monkeypatch.setattr(
+                    mod,
+                    "_resolve_config",
+                    lambda: {
+                        "port": 0,
+                        "server_name": "maya-mcp",
+                        "gateway_port": 0,
+                        "registry_dir": None,
+                        "dcc_version": "2024",
+                    },
+                )
+                monkeypatch.setattr(mod, "_post_start", lambda _cfg: True)
+                with patch("dcc_mcp_maya._plugin_dispatcher.resolve_plugin_host_startup", return_value=startup), patch(
+                    "dcc_mcp_maya._plugin_dispatcher.install_plugin_host_startup"
+                ), patch("dcc_mcp_maya.start_server", return_value=MagicMock()) as start_server:
+                    mod._start_impl()
+                start_server.assert_called_once()
+                host.start.assert_not_called()
+            finally:
+                sys.modules.pop("_dcc_mcp_maya_plugin_batch_test", None)
+
+    def test_start_impl_starts_host_in_interactive_mode(self, monkeypatch):
+        import importlib.util
+
+        plugin_path = Path(__file__).resolve().parents[1] / "maya" / "plugin" / "dcc_mcp_maya_plugin.py"
+        fake_maya = MagicMock(name="maya")
+        fake_cmds = MagicMock(name="maya.cmds")
+        fake_maya.cmds = fake_cmds
+        fake_cmds.about.side_effect = lambda **kw: False if kw.get("batch") else "2024"
+        fake_om = MagicMock(name="maya.api.OpenMaya")
+        modules = {
+            "maya": fake_maya,
+            "maya.cmds": fake_cmds,
+            "maya.api": MagicMock(),
+            "maya.api.OpenMaya": fake_om,
+            "maya.utils": MagicMock(),
+        }
+        host = MagicMock(name="MayaHost")
+        host.is_background.return_value = False
+        dispatcher = MagicMock(name="QueueDispatcher")
+        startup = MagicMock(dispatcher=dispatcher, host=host, ui_pump=None, backend="core-rust")
+
+        with patch.dict(sys.modules, modules):
+            spec = importlib.util.spec_from_file_location("_dcc_mcp_maya_plugin_gui_test", plugin_path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            try:
+                monkeypatch.setattr(mod, "_export_worker_env", lambda: None)
+                monkeypatch.setattr(mod, "_enable_faulthandler_for_plugin", lambda: None)
+                monkeypatch.setattr(
+                    mod,
+                    "_resolve_config",
+                    lambda: {
+                        "port": 0,
+                        "server_name": "maya-mcp",
+                        "gateway_port": 0,
+                        "registry_dir": None,
+                        "dcc_version": "2024",
+                    },
+                )
+                monkeypatch.setattr(mod, "_post_start", lambda _cfg: True)
+                with patch("dcc_mcp_maya._plugin_dispatcher.resolve_plugin_host_startup", return_value=startup), patch(
+                    "dcc_mcp_maya._plugin_dispatcher.install_plugin_host_startup"
+                ), patch("dcc_mcp_maya.start_server", return_value=MagicMock()) as start_server:
+                    mod._start_impl()
+                start_server.assert_called_once()
+                host.start.assert_called_once_with()
+            finally:
+                sys.modules.pop("_dcc_mcp_maya_plugin_gui_test", None)
