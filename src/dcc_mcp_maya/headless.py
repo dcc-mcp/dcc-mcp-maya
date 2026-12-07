@@ -10,7 +10,48 @@ from dcc_mcp_core.host import BlockingDispatcher
 
 from dcc_mcp_maya._version_contract import Version
 from dcc_mcp_maya.host import MayaHost
-from dcc_mcp_maya.server import MayaMcpServer
+from dcc_mcp_maya.server import MayaMcpServer, stop_server
+
+
+def _retire_autoloaded_plugin_server() -> None:
+    """Release any server auto-loaded by ``userSetup.py`` in this PID.
+
+    When ``dcc-mcp-maya`` is installed in Maya's module path, calling
+    ``maya.standalone.initialize()`` before ``serve_headless()`` executes
+    ``userSetup.py``, which loads ``dcc_mcp_maya_plugin`` and starts the
+    singleton server holding ``dcc-mcp-maya-<pid>-jobs.db``. Retiring that
+    auto-loaded server first lets the owning-thread ``BlockingDispatcher``
+    server take clean ownership of this ``mayapy`` process.
+    """
+    try:
+        import maya.cmds as cmds  # noqa: PLC0415
+    except ImportError:
+        cmds = None
+
+    if cmds is not None:
+        eval_deferred = getattr(cmds, "evalDeferred", None)
+        if callable(eval_deferred):
+            try:
+                eval_deferred("pass")
+            except Exception:
+                pass
+        plugin_info = getattr(cmds, "pluginInfo", None)
+        unload_plugin = getattr(cmds, "unloadPlugin", None)
+        if callable(plugin_info) and callable(unload_plugin):
+            try:
+                if plugin_info("dcc_mcp_maya_plugin", query=True, loaded=True):
+                    unload_plugin("dcc_mcp_maya_plugin", force=True)
+            except Exception:
+                pass
+
+    # ``stop_server()`` is a no-op when no singleton exists; it checks the
+    # list-backed holder under the server lock. Call it unconditionally so a
+    # leftover auto-loaded server is released even when the plug-in unload
+    # above failed or was unavailable.
+    try:
+        stop_server()
+    except Exception:
+        pass
 
 
 def serve_headless(
@@ -36,6 +77,7 @@ def serve_headless(
     if not host.is_background():
         host.stop()
         raise RuntimeError("serve_headless() requires initialized batch Maya; use start_server() in the GUI")
+    _retire_autoloaded_plugin_server()
     server = None
     try:
         server = MayaMcpServer(
