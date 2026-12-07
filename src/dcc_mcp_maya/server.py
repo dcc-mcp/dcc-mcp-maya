@@ -428,6 +428,20 @@ class MayaMcpServer(DccServerBase):
             return None
         return MayaStandaloneDispatcher()
 
+    @staticmethod
+    def _resolve_host_queue_dispatcher(dispatcher: Any, native_attached: bool) -> Any:
+        """Resolve the underlying core queue dispatcher for ``HostExecutionBridge``."""
+        if dispatcher is None:
+            return None
+        if native_attached:
+            return dispatcher
+        if callable(getattr(dispatcher, "post", None)) and callable(getattr(dispatcher, "tick", None)):
+            return dispatcher
+        nested = getattr(dispatcher, "host_dispatcher", None)
+        if nested is not None and callable(getattr(nested, "post", None)) and callable(getattr(nested, "tick", None)):
+            return nested
+        return None
+
     def attach_dispatcher(self, dispatcher: Any) -> None:
         """Attach the Maya host dispatcher before skills are registered."""
         self._maya_dispatcher = dispatcher
@@ -448,7 +462,8 @@ class MayaMcpServer(DccServerBase):
             except TypeError as exc:
                 logger.debug("[%s] dispatcher is not a native core dispatcher: %s", self._dcc_name, exc)
         bridge_dispatcher = MayaCallableDispatcher(dispatcher) if native_attached else dispatcher
-        self._register_execution_bridge(bridge_dispatcher)
+        host_queue_dispatcher = self._resolve_host_queue_dispatcher(dispatcher, native_attached)
+        self._register_execution_bridge(bridge_dispatcher, host_dispatcher=host_queue_dispatcher)
 
         # ── Readiness (issue #184) ─────────────────────────────────────
         # Re-bind through the readiness binder so a late
@@ -460,12 +475,19 @@ class MayaMcpServer(DccServerBase):
         self._readiness.bound_server = None  # force re-bind
         self._readiness.bind(self)
 
-    def _register_execution_bridge(self, dispatcher: Any) -> None:
-        self._execution_bridge = HostExecutionBridge(
-            dispatcher=dispatcher,
-            runner=_executor.run_skill_script,
-            default_thread_affinity="main",
-        )
+    def _register_execution_bridge(self, dispatcher: Any, host_dispatcher: Any = None) -> None:
+        kwargs: Dict[str, Any] = {
+            "dispatcher": dispatcher,
+            "runner": _executor.run_skill_script,
+            "default_thread_affinity": "main",
+        }
+        if host_dispatcher is not None:
+            kwargs["host_dispatcher"] = host_dispatcher
+        try:
+            self._execution_bridge = HostExecutionBridge(**kwargs)
+        except TypeError:
+            kwargs.pop("host_dispatcher", None)
+            self._execution_bridge = HostExecutionBridge(**kwargs)
         self.register_host_execution_bridge(self._execution_bridge)
 
     def stop(self) -> None:
