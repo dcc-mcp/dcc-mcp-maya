@@ -10,7 +10,7 @@ from dcc_mcp_core.host import BlockingDispatcher
 
 from dcc_mcp_maya._version_contract import Version
 from dcc_mcp_maya.host import MayaHost
-from dcc_mcp_maya.server import MayaMcpServer, _instance_holder, stop_server
+from dcc_mcp_maya.server import MayaMcpServer, stop_server
 
 
 def _retire_autoloaded_plugin_server() -> None:
@@ -44,11 +44,14 @@ def _retire_autoloaded_plugin_server() -> None:
             except Exception:
                 pass
 
-    if getattr(_instance_holder, "instance", None) is not None:
-        try:
-            stop_server()
-        except Exception:
-            pass
+    # ``stop_server()`` is a no-op when no singleton exists; it checks the
+    # list-backed holder under the server lock. Call it unconditionally so a
+    # leftover auto-loaded server is released even when the plug-in unload
+    # above failed or was unavailable.
+    try:
+        stop_server()
+    except Exception:
+        pass
 
 
 def serve_headless(

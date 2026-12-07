@@ -231,7 +231,6 @@ def test_serve_headless_retires_autoloaded_plugin_and_singleton_server(stack, mo
     )
     monkeypatch.setitem(sys.modules, "maya", SimpleNamespace(cmds=fake_cmds))
     monkeypatch.setitem(sys.modules, "maya.cmds", fake_cmds)
-    monkeypatch.setattr(headless, "_instance_holder", SimpleNamespace(instance=object()))
     monkeypatch.setattr(headless, "stop_server", lambda: retired.append("stop_server"))
 
     headless.serve_headless(port=0)
@@ -242,3 +241,39 @@ def test_serve_headless_retires_autoloaded_plugin_and_singleton_server(stack, mo
         "stop_server",
     ]
     assert events[0][0] == "server"
+
+
+def test_serve_headless_stops_singleton_when_plugin_unload_fails(stack, monkeypatch, headless):
+    """A failed plug-in unload must still release the auto-loaded server.
+
+    The singleton holder is a list with the server at index 0. The fallback
+    must not depend on the unload succeeding or on an object-shaped holder.
+    """
+    retired = []
+    fake_cmds = SimpleNamespace(
+        evalDeferred=lambda script: retired.append(("evalDeferred", script)),
+        pluginInfo=lambda name, **kwargs: name == "dcc_mcp_maya_plugin" and kwargs.get("loaded") is True,
+        unloadPlugin=lambda name, **kwargs: (_ for _ in ()).throw(RuntimeError("unload failed")),
+    )
+    monkeypatch.setitem(sys.modules, "maya", SimpleNamespace(cmds=fake_cmds))
+    monkeypatch.setitem(sys.modules, "maya.cmds", fake_cmds)
+    monkeypatch.setattr(headless, "stop_server", lambda: retired.append("stop_server"))
+
+    headless.serve_headless(port=0)
+
+    assert retired == [("evalDeferred", "pass"), "stop_server"]
+
+
+def test_cli_uninitializes_maya_when_post_init_import_fails(monkeypatch):
+    events = []
+    standalone = SimpleNamespace(
+        initialize=lambda **kwargs: events.append(("initialize", kwargs)),
+        uninitialize=lambda: events.append("uninitialize"),
+    )
+    monkeypatch.setitem(sys.modules, "maya", SimpleNamespace(standalone=standalone))
+    monkeypatch.setitem(sys.modules, "maya.standalone", standalone)
+    monkeypatch.setitem(sys.modules, "dcc_mcp_maya.headless", None)
+
+    with pytest.raises(ImportError):
+        main(["--port", "0"])
+    assert events == [("initialize", {"name": "python"}), "uninitialize"]

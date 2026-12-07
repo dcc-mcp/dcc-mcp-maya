@@ -47,31 +47,35 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             os.environ["DCC_MCP_MAYA_SKIP_AUTOLOAD"] = prior_skip_autoload
 
-    # Import adapter symbols AFTER maya.standalone.initialize() so userSetup.py
-    # module-root sys.path resolution loads a single consistent dcc_mcp_core._core.
-    from dcc_mcp_maya.__version__ import __version__  # noqa: PLC0415
-    from dcc_mcp_maya.headless import serve_headless  # noqa: PLC0415
-
-    def announce(server):
-        record = {
-            "dcc_type": "maya",
-            "host_pid": os.getpid(),
-            "instance_type": "standalone",
-            "adapter_version": __version__,
-            "mcp_url": server.mcp_url,
-        }
-        print(json.dumps(record) if args.as_json else "Maya MCP server started: " + server.mcp_url, flush=True)
-
+    # Maya is initialized from here on, so every later step (including the
+    # post-initialization imports) must run inside the cleanup scope.
     try:
-        serve_headless(
-            port=args.port,
-            gateway_port=args.gateway_port,
-            registry_dir=args.registry_dir,
-            extra_skill_paths=args.skill_path,
-            on_started=announce,
-        )
-    except KeyboardInterrupt:
-        pass
+        # Import adapter symbols AFTER maya.standalone.initialize() so
+        # userSetup.py module-root sys.path resolution loads a single
+        # consistent dcc_mcp_core._core.
+        from dcc_mcp_maya.__version__ import __version__  # noqa: PLC0415
+        from dcc_mcp_maya.headless import serve_headless  # noqa: PLC0415
+
+        def announce(server):
+            record = {
+                "dcc_type": "maya",
+                "host_pid": os.getpid(),
+                "instance_type": "standalone",
+                "adapter_version": __version__,
+                "mcp_url": server.mcp_url,
+            }
+            print(json.dumps(record) if args.as_json else "Maya MCP server started: " + server.mcp_url, flush=True)
+
+        try:
+            serve_headless(
+                port=args.port,
+                gateway_port=args.gateway_port,
+                registry_dir=args.registry_dir,
+                extra_skill_paths=args.skill_path,
+                on_started=announce,
+            )
+        except KeyboardInterrupt:
+            pass
     finally:
         maya.standalone.uninitialize()
     return 0
