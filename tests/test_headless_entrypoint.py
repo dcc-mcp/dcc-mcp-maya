@@ -202,3 +202,43 @@ def test_module_cli_routes_lifecycle_without_initializing_maya(monkeypatch, comm
     monkeypatch.setitem(sys.modules, "maya", None)
     assert main(args if explicit_args else None) == 40
     assert calls == [args]
+
+
+def test_cli_sets_skip_autoload_before_maya_standalone_initialize(monkeypatch, headless):
+    observed_skip_env = []
+    monkeypatch.delenv("DCC_MCP_MAYA_SKIP_AUTOLOAD", raising=False)
+    standalone = SimpleNamespace(
+        initialize=lambda **kwargs: observed_skip_env.append(
+            __import__("os").environ.get("DCC_MCP_MAYA_SKIP_AUTOLOAD")
+        ),
+        uninitialize=lambda: None,
+    )
+    monkeypatch.setitem(sys.modules, "maya", SimpleNamespace(standalone=standalone))
+    monkeypatch.setitem(sys.modules, "maya.standalone", standalone)
+    monkeypatch.setattr(headless, "serve_headless", lambda **kwargs: None)
+
+    assert main(["--port", "0"]) == 0
+    assert observed_skip_env == ["1"]
+
+
+def test_serve_headless_retires_autoloaded_plugin_and_singleton_server(stack, monkeypatch, headless):
+    events, _, _ = stack
+    retired = []
+    fake_cmds = SimpleNamespace(
+        evalDeferred=lambda script: retired.append(("evalDeferred", script)),
+        pluginInfo=lambda name, **kwargs: name == "dcc_mcp_maya_plugin" and kwargs.get("loaded") is True,
+        unloadPlugin=lambda name, **kwargs: retired.append(("unloadPlugin", name, kwargs.get("force"))),
+    )
+    monkeypatch.setitem(sys.modules, "maya", SimpleNamespace(cmds=fake_cmds))
+    monkeypatch.setitem(sys.modules, "maya.cmds", fake_cmds)
+    monkeypatch.setattr(headless, "_instance_holder", SimpleNamespace(instance=object()))
+    monkeypatch.setattr(headless, "stop_server", lambda: retired.append("stop_server"))
+
+    headless.serve_headless(port=0)
+
+    assert retired == [
+        ("evalDeferred", "pass"),
+        ("unloadPlugin", "dcc_mcp_maya_plugin", True),
+        "stop_server",
+    ]
+    assert events[0][0] == "server"

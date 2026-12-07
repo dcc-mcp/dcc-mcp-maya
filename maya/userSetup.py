@@ -15,6 +15,13 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 BOOTSTRAP_ERROR_DIR_ENV = "DCC_MCP_MAYA_BOOTSTRAP_ERROR_DIR"
+SKIP_AUTOLOAD_ENV = "DCC_MCP_MAYA_SKIP_AUTOLOAD"
+
+
+def _autoload_disabled() -> bool:
+    """Return True when a foreground CLI session owns server startup."""
+    return os.environ.get(SKIP_AUTOLOAD_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
 
 #: DCC identifier stamped onto every record. Keep in sync with
 #: ``dcc_mcp_maya.install.DCC_TYPE``: core keys its own host-error log on the
@@ -641,16 +648,17 @@ def _arm_autoload_watchdog() -> None:
 
 
 _report_prior_bootstrap_hang()
-if _maya_cmds() is not None:
-    # Only arm a marker when a load can actually be attempted: outside a Maya
-    # session nothing would ever retire it. Written before the first schedule
-    # so that it exists before any attempt -- including the watchdog's retries.
-    _mark_run_started()
-scheduled = _schedule(_load_dcc_mcp_maya)
-_arm_autoload_watchdog()
-if not scheduled:
-    # Nothing was queued. The watchdog may still own the run (it retries from
-    # the Qt event loop), in which case its give-up path retires the marker;
-    # otherwise retire now so a marker for a load that never started cannot be
-    # misread as a hang on the next start-up.
-    _retire_if_terminal(finished=False)
+if not _autoload_disabled():
+    if _maya_cmds() is not None:
+        # Only arm a marker when a load can actually be attempted: outside a Maya
+        # session nothing would ever retire it. Written before the first schedule
+        # so that it exists before any attempt -- including the watchdog's retries.
+        _mark_run_started()
+    scheduled = _schedule(_load_dcc_mcp_maya)
+    _arm_autoload_watchdog()
+    if not scheduled:
+        # Nothing was queued. The watchdog may still own the run (it retries from
+        # the Qt event loop), in which case its give-up path retires the marker;
+        # otherwise retire now so a marker for a load that never started cannot be
+        # misread as a hang on the next start-up.
+        _retire_if_terminal(finished=False)

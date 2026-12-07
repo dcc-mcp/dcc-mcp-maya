@@ -49,6 +49,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         }
         print(json.dumps(record) if args.as_json else "Maya MCP server started: " + server.mcp_url, flush=True)
 
+    os.environ.setdefault("DCC_MCP_MAYA_SKIP_AUTOLOAD", "1")
     maya.standalone.initialize(name="python")
     try:
         serve_headless(
