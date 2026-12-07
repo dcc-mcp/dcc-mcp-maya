@@ -8,6 +8,7 @@ These tests pin the adapter-scoped patch that closes both gaps.
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 import pytest
@@ -153,3 +154,38 @@ def test_retry_keeps_job_after_two_lock_failures(monkeypatch):
     while worker._pending is not None and time.monotonic() < deadline:
         time.sleep(0.01)
     assert worker._pending is None
+
+
+def test_superseded_retry_is_discarded(monkeypatch):
+    """A write reported stale must be dropped without another attempt.
+
+    Regression for the ``8e731618`` finding: a stale ``serving`` retry could
+    restore a URL that a newer ``stopped`` write had already removed.  The
+    worker treats ``stale`` as terminal, so the superseded job never runs
+    again and never writes to the registry.
+    """
+    attempts = []
+    release = threading.Event()
+
+    def fake_attempt(directory, path, target_id, update):
+        attempts.append(dict(update))
+        release.wait(5)
+        return "stale"
+
+    monkeypatch.setattr(_native_mcp_registry, "_attempt", fake_attempt)
+    monkeypatch.setattr(_native_mcp_registry, "_RETRY_DELAY_SECS", 0.01)
+    worker = _native_mcp_registry._RetryWorker()
+    worker.submit(None, None, "local-instance", {"native_mcp_bridge": "serving"})
+    deadline = time.monotonic() + 5.0
+    while not attempts and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(attempts) == 1
+
+    release.set()
+    deadline = time.monotonic() + 5.0
+    while worker._pending is not None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert worker._pending is None
+    # The worker must not retry a job that a newer submission superseded.
+    time.sleep(0.3)
+    assert len(attempts) == 1

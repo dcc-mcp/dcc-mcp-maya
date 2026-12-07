@@ -147,6 +147,86 @@ def test_stopped_url_deletion_survives_registry_lock_contention(embedded_registr
     assert "native_mcp_bridge_url" not in fields
 
 
+def test_stale_retry_cannot_restore_stopped_url(embedded_registry, tmp_path, monkeypatch):
+    """A queued older sample must not overwrite a newer successful write.
+
+    Regression for the ``8e731618`` finding: the worker used to apply a queued
+    ``serving`` retry even after a newer ``stopped`` publication succeeded,
+    resurrecting ``native_mcp_bridge_url`` on the real registry.  A generation
+    stamped on every submission lets the retry detect it was superseded and
+    skip the write.
+    """
+    import os
+    import threading
+
+    from dcc_mcp_maya import _native_mcp_registry as registry
+
+    server, reporter, state, read = embedded_registry
+
+    # Publish stopped so the registry is clean before the interleaving.
+    state["bridge"] = "stopped"
+    reporter.snapshot(refresh=True)
+    clean = _native_fields(read())
+    assert clean["native_mcp_bridge"] == "stopped"
+    assert "native_mcp_bridge_url" not in clean
+
+    actual_attempt = registry._attempt
+    worker_gate = threading.Event()
+    worker_done = threading.Event()
+
+    def pause_old_worker(directory, path, target_id, update):
+        if threading.current_thread().name != "dcc-mcp-native-mcp-registry":
+            return actual_attempt(directory, path, target_id, update)
+        # Hold the worker right before it applies the stale serving sample.
+        worker_gate.set()
+        assert worker_done.wait(10)
+        return actual_attempt(directory, path, target_id, update)
+
+    monkeypatch.setattr(registry, "_attempt", pause_old_worker)
+    try:
+        # Publish a stale serving sample while the registry lock is held so
+        # its direct write fails and the retry worker picks it up.
+        if os.name == "nt":
+            import msvcrt
+
+            lock = (tmp_path / "services.lock").open("a+b")
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            lock = (tmp_path / "services.lock").open("a+b")
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            state["bridge"] = "serving"
+            reporter.snapshot(refresh=True)
+            assert worker_gate.wait(5)
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            lock.close()
+
+        # A newer stopped sample succeeds while the stale retry is paused.
+        state["bridge"] = "stopped"
+        reporter.snapshot(refresh=True)
+        newer = _native_fields(read())
+        assert newer["native_mcp_bridge"] == "stopped"
+        assert "native_mcp_bridge_url" not in newer
+    finally:
+        worker_done.set()
+
+    # Let the stale worker finish. It must not restore the removed URL.
+    deadline = time.monotonic() + 8.0
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        fields = _native_fields(read())
+        assert fields["native_mcp_bridge"] == "stopped"
+        assert "native_mcp_bridge_url" not in fields
+
+
 def test_stopped_url_deletion_survives_two_lock_contention_rounds(embedded_registry, tmp_path):
     """A retry that also hits the lock must not lose the pending deletion.
 

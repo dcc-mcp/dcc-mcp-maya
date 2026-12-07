@@ -20,8 +20,11 @@ When the lock is held by another process at publish time, the patch is queued
 for a bounded background retry so a stop event is never lost just because a
 peer held the registry lock for a moment.  The queued patch stays pending
 until it succeeds or the retry budget expires: a second lock contention must
-not discard it.  All operations are best effort: a persistently locked or
-missing registry is skipped without raising.
+not discard it.  Writes for one instance carry a monotonic generation; a
+queued retry superseded by a newer submission is skipped, so an older
+``serving`` sample cannot restore a URL a newer ``stopped`` sample removed.
+All operations are best effort: a persistently locked or missing registry is
+skipped without raising.
 """
 
 from __future__ import annotations
@@ -154,6 +157,8 @@ def _merge_row(data: Any, target_id: str, update: Dict[str, str]) -> bool:
         row["metadata"] = metadata
     for key, value in update.items():
         key = str(key)
+        if key == _GENERATION_KEY:
+            continue
         value = str(value)
         if value:
             metadata[key] = value
@@ -162,19 +167,48 @@ def _merge_row(data: Any, target_id: str, update: Dict[str, str]) -> bool:
     return True
 
 
+_GENERATION_KEY = "__native_mcp_generation__"
+_generation_lock = threading.Lock()
+_latest_generation: Dict[str, int] = {}
+
+
+def _next_generation(target_id: str) -> int:
+    with _generation_lock:
+        value = _latest_generation.get(target_id, 0) + 1
+        _latest_generation[target_id] = value
+        return value
+
+
+def _is_stale(target_id: str, generation: int) -> bool:
+    with _generation_lock:
+        return _latest_generation.get(target_id, generation) != generation
+
+
 def _attempt(
     directory: Path,
     path: Path,
     target_id: str,
     update: Dict[str, str],
 ) -> str:
-    """One patch attempt. Returns ``"ok"``, ``"retry"`` or ``"missing"``."""
+    """One patch attempt. Returns ``"ok"``, ``"retry"``, ``"missing"`` or ``"stale"``.
+
+    The generation travels inside *update* under a reserved key (never written
+    to the registry), so a queued retry carries its submission order with it.
+    The write is applied only while it is still the newest submission for the
+    instance; the check is made under the registry lock immediately before
+    writing.  This keeps the four-argument call shape intact for callers that
+    drive the write primitive directly.
+    """
     deadline = time.monotonic() + _ROW_WAIT_SECS
+    raw_generation = update.get(_GENERATION_KEY)
+    generation = int(raw_generation) if raw_generation is not None else None
     while True:
         try:
             with _registry_lock(directory / _LOCK_FILE, _LOCK_TIMEOUT_SECS) as acquired:
                 if not acquired:
                     return "retry"
+                if generation is not None and _is_stale(target_id, generation):
+                    return "stale"
                 data = _load_rows(path)
                 if not _merge_row(data, target_id, update):
                     if time.monotonic() < deadline:
@@ -190,10 +224,11 @@ def _attempt(
 class _RetryWorker:
     """Bounded daemon that retries a failed reconcile until the lock frees.
 
-    The pending job is consumed only on success (or when the retry budget is
-    exhausted).  On another lock failure it stays queued; otherwise a second
-    contended attempt would drop a stop event before the lock was released.
-    A newer submission replaces the pending job so a fresh state wins.
+    The pending job is consumed on success, when a newer submission makes it
+    stale, or when the retry budget is exhausted.  On another lock failure it
+    stays queued; otherwise a second contended attempt would drop a stop event
+    before the lock was released.  A newer submission replaces the pending job
+    so a fresh state wins.
     """
 
     def __init__(self) -> None:
@@ -224,9 +259,9 @@ class _RetryWorker:
             expired = time.monotonic() - submitted_at >= _RETRY_MAX_SECS
             with self._lock:
                 still_current = self._pending is job
-                if still_current and (result == "ok" or expired):
+                if still_current and (result in ("ok", "stale") or expired):
                     self._pending = None
-            if still_current and result == "ok":
+            if still_current and result in ("ok", "stale"):
                 return
             if still_current and expired:
                 logger.debug("native MCP registry reconcile gave up after lock contention")
@@ -256,8 +291,11 @@ def reconcile_instance_metadata(
         return False
     directory = Path(str(registry_dir))
     path = directory / _REGISTRY_FILE
-    result = _attempt(directory, path, str(instance_id), update)
+    target_id = str(instance_id)
+    stamped = dict(update)
+    stamped[_GENERATION_KEY] = _next_generation(target_id)
+    result = _attempt(directory, path, target_id, stamped)
     if result == "retry":
-        _retry_worker.submit(directory, path, str(instance_id), update)
+        _retry_worker.submit(directory, path, target_id, stamped)
         return False
     return result == "ok"
