@@ -19,6 +19,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   e2e:
     name: E2E mayapy ${{ matrix.maya-version }} (${{ matrix.maya-lang }})
@@ -53,6 +56,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Verify Maya standalone
         run: |
@@ -76,6 +81,39 @@ jobs:
           # Install dev/test extras only; dcc_mcp_maya itself is tested via
           # the packaged .mod module (not pip-installed source).
           mayapy -m pip install "pytest>=7" pytest-cov pytest-mock pyyaml "tomli; python_version<'3.11'"
+          # Older Maya images ship stale CA roots; the CLI installer fetch below
+          # uses this bundle via SSL_CERT_FILE.
+          mayapy -m pip install --quiet certifi
+
+      - name: Install dccmcp CLI
+        run: |
+          # The direct-discovery contract exercises the published CLI as the
+          # production registry/discovery entry point. This Mayapy container
+          # has no curl/wget, so fetch the pinned release binary with mayapy
+          # using certifi's CA bundle (older images ship stale roots).
+          export DCC_MCP_INSTALL_DIR="$RUNNER_TEMP/dcc-mcp-bin"
+          mkdir -p "$DCC_MCP_INSTALL_DIR"
+          mayapy -c "
+          import ssl, urllib.request, certifi
+          import hashlib, json, ssl, urllib.request, certifi
+          base = 'https://github.com/dcc-mcp/dcc-mcp-cli/releases/download/v0.23.4'
+          ctx = ssl.create_default_context(cafile=certifi.where())
+          manifest = urllib.request.urlopen(base + '/dcc-mcp-update-manifest-linux-x86_64.json', timeout=30, context=ctx).read()
+          entry = json.loads(manifest)['dccmcp']
+          expected = entry.get('sha256', '')
+          if not expected:
+              raise RuntimeError('CLI release manifest is missing sha256')
+          url = entry['url']
+          data = urllib.request.urlopen(url, timeout=120, context=ctx).read()
+          actual = hashlib.sha256(data).hexdigest()
+          if actual != expected:
+              raise RuntimeError('CLI digest mismatch: expected ' + expected + ', got ' + actual)
+          print('dccmcp sha256 verified:', actual)
+          with open('$DCC_MCP_INSTALL_DIR/dccmcp', 'wb') as fh:
+              fh.write(data)
+          "
+          chmod +x "$DCC_MCP_INSTALL_DIR/dccmcp"
+          echo "$DCC_MCP_INSTALL_DIR" >> "$GITHUB_PATH"
 
       # ── Phase 1: Assemble the .mod module ──────────────────────────────
       # We build the packaged module *exactly* as release.yml does, then

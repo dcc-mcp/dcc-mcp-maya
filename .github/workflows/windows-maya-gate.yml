@@ -1,0 +1,56 @@
+name: Windows Maya Multi-Version Gate
+
+# Controlled manual gate for real-machine Windows Maya verification (2024-2027).
+# Intentionally excludes `pull_request` / `pull_request_target` triggers so
+# unreviewed public PRs never execute directly on self-hosted workstations.
+
+on:
+  workflow_dispatch:
+    inputs:
+      required_versions:
+        description: "Comma-separated required Maya versions"
+        required: true
+        default: "2024,2025,2026,2027"
+        type: string
+      runner_label:
+        description: "Authorized self-hosted Windows Maya runner label"
+        required: true
+        default: "pc8-maya"
+        type: string
+      maya_pythonpath:
+        description: "Path to staged Maya module python/ directory on runner"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows-maya-gate:
+    name: Windows Maya Gate (${{ inputs.required_versions }})
+    runs-on: [self-hosted, windows, "${{ inputs.runner_label }}"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Run isolated Windows multi-version Maya gate
+        shell: pwsh
+        env:
+          MAYAGATE_REQUIRED_VERSIONS: ${{ inputs.required_versions }}
+          MAYAGATE_PYTHONPATH: ${{ inputs.maya_pythonpath }}
+          MAYAGATE_REPORT: ${{ runner.temp }}/windows-maya-gate-report.json
+        run: |
+          python scripts/verify_maya_multiversion_windows.py `
+            --required-versions $env:MAYAGATE_REQUIRED_VERSIONS `
+            --pythonpath $env:MAYAGATE_PYTHONPATH `
+            --report-json $env:MAYAGATE_REPORT
+
+      - name: Upload Windows Maya acceptance receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-maya-gate-receipt
+          path: ${{ runner.temp }}/windows-maya-gate-report.json
+          if-no-files-found: error
