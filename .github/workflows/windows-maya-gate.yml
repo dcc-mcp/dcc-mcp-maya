@@ -22,6 +22,9 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   windows-maya-gate:
     name: Windows Maya Gate (${{ inputs.required_versions }})
@@ -29,6 +32,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Run isolated Windows multi-version Maya gate
         shell: pwsh

@@ -19,6 +19,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   e2e:
     name: E2E mayapy ${{ matrix.maya-version }} (${{ matrix.maya-lang }})
@@ -53,6 +56,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Verify Maya standalone
         run: |
@@ -90,12 +95,20 @@ jobs:
           mkdir -p "$DCC_MCP_INSTALL_DIR"
           mayapy -c "
           import ssl, urllib.request, certifi
-          base = 'https://github.com/dcc-mcp/dcc-mcp-cli/releases/download/v0.23.3'
+          import hashlib, json, ssl, urllib.request, certifi
+          base = 'https://github.com/dcc-mcp/dcc-mcp-cli/releases/download/v0.23.4'
           ctx = ssl.create_default_context(cafile=certifi.where())
           manifest = urllib.request.urlopen(base + '/dcc-mcp-update-manifest-linux-x86_64.json', timeout=30, context=ctx).read()
-          import json
-          url = json.loads(manifest)['dccmcp']['url']
+          entry = json.loads(manifest)['dccmcp']
+          expected = entry.get('sha256', '')
+          if not expected:
+              raise RuntimeError('CLI release manifest is missing sha256')
+          url = entry['url']
           data = urllib.request.urlopen(url, timeout=120, context=ctx).read()
+          actual = hashlib.sha256(data).hexdigest()
+          if actual != expected:
+              raise RuntimeError('CLI digest mismatch: expected ' + expected + ', got ' + actual)
+          print('dccmcp sha256 verified:', actual)
           with open('$DCC_MCP_INSTALL_DIR/dccmcp', 'wb') as fh:
               fh.write(data)
           "

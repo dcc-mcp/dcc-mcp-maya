@@ -77,7 +77,9 @@ def test_generated_serve_script_disables_gateway(tmp_path):
         )
 
     serve_text = (work_root / "maya_2025" / "serve.py").read_text(encoding="utf-8")
-    assert "gateway_port=0" in serve_text
+    # Core 0.22.2 only registers in FileRegistry with a positive gateway port.
+    assert "MAYAGATE_GATEWAY_PORT" in serve_text
+    assert "gateway_port=0" not in serve_text
     assert "19880" not in serve_text
 
 

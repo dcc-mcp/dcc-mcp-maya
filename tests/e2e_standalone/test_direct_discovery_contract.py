@@ -1,20 +1,20 @@
 """Direct-discovery E2E contract tests for Maya standalone and sidecar topologies.
 
 Covers four invariants required across Linux (2022-2025) and Windows (2024-2027):
-1. Separated addresses: ``mcp_url`` (dispatch-only sidecar rejecting
-   ``tools/list``) vs ``discovery_mcp_url`` (in-process Maya discovery server).
+1. Separated addresses: ``mcp_url`` (dispatch-only sidecar) vs
+   ``discovery_mcp_url`` (in-process Maya discovery server).
 2. Missing ``discovery_mcp_url`` on a dispatch-only sidecar fails explicitly
    instead of silently returning ``total: 0``.
 3. Zero hits on a healthy discovery endpoint are distinct from protocol
    failures (-32601 or a missing discovery endpoint).
 4. Works inside real ``mayapy`` standalone across Python 3.7+ (Maya 2022-2027).
 
-Registry rows are fed to the **published ``dccmcp`` CLI** through an isolated
-``DCC_MCP_REGISTRY_DIR``. The endpoint-selection cases call the shipped CLI's
-``mcp tools list`` against both advertised URLs. Resolving tools requires the
-CLI to reach the discovery endpoint: if it queries the dispatch-only sidecar
-instead, the CLI fails with the dispatch endpoint's distinctive error, so a
-selection regression can no longer pass silently.
+Registry rows are fed to the published ``dccmcp`` CLI through an isolated
+``DCC_MCP_REGISTRY_DIR``. The endpoint-selection cases call the CLI's
+registry-aware ``search`` / ``describe`` without any explicit URL: the CLI
+itself must select ``discovery_mcp_url`` for discovery and fail with its own
+dispatch-only diagnostic when that field is absent. A test-local resolver or
+an explicit URL cannot mask a production selection regression.
 """
 
 from __future__ import annotations
@@ -38,8 +38,9 @@ from ._support import _mcp_post, _new_scene
 
 pytestmark = pytest.mark.e2e
 
-DISCOVERY_ENDPOINT_ERROR = "discovery endpoint is not exposed"
-DISPATCH_ONLY_MARKER = "dispatch-only endpoint refuses discovery"
+# Production diagnostic emitted by the registry-aware CLI when a
+# per-dcc-sidecar entry has no discovery_mcp_url.
+DISCOVERY_ENDPOINT_ERROR = "dispatch-only sidecar without discovery_mcp_url"
 
 
 def _hold_sentinel_lock(path: Path) -> Any:
@@ -87,33 +88,18 @@ def _cli_inventory(registry_dir: Path) -> Dict[str, Any]:
     return json.loads(proc.stdout)
 
 
-def _cli_mcp_tools(url: str) -> subprocess.CompletedProcess:
-    """Use the published CLI to list tools on a Streamable HTTP MCP endpoint.
+def _cli_registry_command(registry_dir: Path, args: list) -> subprocess.CompletedProcess:
+    """Run a registry-aware CLI command with no explicit endpoint URL.
 
-    The CLI must reach the URL it is given. Passing the discovery URL returns
-    Maya's tool catalog; passing the dispatch-only URL returns that endpoint's
-    distinctive failure. This is the production discovery entry point, not a
-    test-local resolver, so a CLI selection regression cannot pass silently.
+    The CLI selects the instance from ``DCC_MCP_REGISTRY_DIR`` and must use
+    its own discovery routing. Passing ``--base-url`` here would bypass that
+    production selection and reintroduce the regression under test.
     """
     env = dict(os.environ)
+    env["DCC_MCP_REGISTRY_DIR"] = str(registry_dir)
     env["DCC_MCP_CLI_NO_UPDATE_MAINTENANCE"] = "true"
-    env["DCC_MCP_CLI_NO_AUTO_GATEWAY"] = "true"
     return subprocess.run(
-        [
-            _dccmcp_exe(),
-            "--no-update-maintenance",
-            "--no-auto-gateway",
-            "--non-interactive",
-            "--timeout-secs",
-            "30",
-            "--base-url",
-            url,
-            "--output",
-            "json",
-            "mcp",
-            "tools",
-            "list",
-        ],
+        [_dccmcp_exe(), "--no-auto-gateway", "--no-update-maintenance", "--output", "json"] + args,
         env=env,
         capture_output=True,
         text=True,
@@ -122,12 +108,7 @@ def _cli_mcp_tools(url: str) -> subprocess.CompletedProcess:
 
 
 class _DispatchOnlySidecarStub:
-    """Minimal HTTP MCP stub mimicking a dispatch-only sidecar.
-
-    ``tools/list`` is rejected with a distinctive message naming the missing
-    discovery endpoint; that message is what the negative case requires. A
-    generic ``-32601`` from some other path must not satisfy the contract.
-    """
+    """Minimal HTTP MCP stub mimicking a dispatch-only sidecar."""
 
     def __init__(self) -> None:
         class _Handler(BaseHTTPRequestHandler):
@@ -145,15 +126,6 @@ class _DispatchOnlySidecarStub:
                             "protocolVersion": "2025-03-26",
                             "capabilities": {"tools": {}},
                             "serverInfo": {"name": "dispatch-only-sidecar", "version": "0.1.0"},
-                        },
-                    }
-                elif method == "tools/list":
-                    resp = {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "error": {
-                            "code": -32601,
-                            "message": "{}: {}".format(DISPATCH_ONLY_MARKER, DISCOVERY_ENDPOINT_ERROR),
                         },
                     }
                 else:
@@ -265,7 +237,7 @@ class TestDirectDiscoveryContract:
         (self._registry_dir / "services.json").write_text(json.dumps([entry]), encoding="utf-8")
 
     def test_separated_discovery_mcp_url_succeeds_while_sidecar_returns_32601(self) -> None:
-        """Production CLI finds Maya tools only on the advertised discovery endpoint."""
+        """The CLI must select discovery_mcp_url from the registry and find Maya tools."""
         entry = _registry_entry(
             sidecar_url=self._sidecar_url,
             sidecar_port=self._sidecar_port,
@@ -274,7 +246,6 @@ class TestDirectDiscoveryContract:
         )
         self._write_entry(entry)
 
-        # The published CLI reads the entry and reports both endpoints.
         instance = next(
             i for i in _cli_inventory(self._registry_dir)["instances"] if i.get("instance_id") == entry["instance_id"]
         )
@@ -282,30 +253,20 @@ class TestDirectDiscoveryContract:
         assert instance["metadata"]["discovery_mcp_url"] == self._discovery_url
         assert instance["mcp_url"] != instance["metadata"]["discovery_mcp_url"]
 
-        # The published CLI must list Maya tools from the discovery endpoint.
-        # If it queries the dispatch-only sidecar, this call fails with the
-        # dispatch endpoint's distinctive error and the test fails.
-        discovery = _cli_mcp_tools(instance["metadata"]["discovery_mcp_url"])
-        assert discovery.returncode == 0, "dccmcp could not list tools on the discovery endpoint: {} {}".format(
-            discovery.stdout, discovery.stderr
+        # No explicit URL: the CLI must select the registered discovery endpoint.
+        proc = _cli_registry_command(
+            self._registry_dir,
+            ["search", "--dcc-type", "maya", "--instance-id", entry["instance_id"]],
         )
-        payload = json.loads(discovery.stdout)
-        names = {tool["name"] for tool in payload.get("tools", [])}
-        assert "search_tools" in names or "load_skill" in names, (
-            "discovery endpoint tools missing from CLI inventory: {}".format(sorted(names)[:20])
-        )
-
-        # Control: the same CLI call against the dispatch-only URL must fail
-        # with the endpoint's distinctive missing-discovery diagnostic, not
-        # silently return the discovery tools.
-        dispatch = _cli_mcp_tools(instance["mcp_url"])
-        assert dispatch.returncode != 0, "dispatch-only endpoint must not serve discovery"
-        assert DISPATCH_ONLY_MARKER in (dispatch.stdout + dispatch.stderr), "unexpected dispatch failure: {} {}".format(
-            dispatch.stdout, dispatch.stderr
+        assert proc.returncode == 0, "registry-aware search failed: {} {}".format(proc.stdout, proc.stderr)
+        payload = json.loads(proc.stdout)
+        tools = [hit.get("backend_tool") for hit in payload.get("hits", [])]
+        assert "search_tools" in tools or "load_skill" in tools, "Maya tools missing from CLI search: {!r}".format(
+            payload
         )
 
     def test_missing_discovery_mcp_url_fails_distinct_from_zero_hits(self) -> None:
-        """A dispatch-only sidecar without discovery fails with the explicit diagnostic."""
+        """A dispatch-only entry fails with the CLI's own missing-discovery diagnostic."""
         entry = _registry_entry(
             sidecar_url=self._sidecar_url,
             sidecar_port=self._sidecar_port,
@@ -320,18 +281,16 @@ class TestDirectDiscoveryContract:
         assert (meta.get("discovery_mcp_url") or "").strip() == ""
         assert (instance.get("direct_control") or {}).get("role") == "per-dcc-sidecar"
 
-        # The published CLI, pointed at the only endpoint this entry advertises,
-        # must report the distinctive missing-discovery error. A generic
-        # -32601 from an unrelated path is not sufficient.
-        proc = _cli_mcp_tools(instance["mcp_url"])
-        assert proc.returncode != 0, "A dispatch-only endpoint without discovery_mcp_url must fail: {}".format(
-            proc.stdout
+        # No explicit URL: the CLI itself must refuse the dispatch-only entry.
+        proc = _cli_registry_command(
+            self._registry_dir,
+            ["describe", "maya.{}.maya_scene__get_scene_info".format(entry["instance_id"][:8])],
         )
+        assert proc.returncode != 0, "a dispatch-only sidecar without discovery must fail: {}".format(proc.stdout)
         detail = proc.stdout + proc.stderr
         assert DISCOVERY_ENDPOINT_ERROR in detail, (
-            "Failure must name the missing discovery endpoint, not an unrelated error: {}".format(detail)
+            "failure must be the CLI's explicit dispatch-only diagnostic, not an unrelated error: {}".format(detail)
         )
-        assert DISPATCH_ONLY_MARKER in detail, "Failure must come from the dispatch-only endpoint: {}".format(detail)
 
     def test_zero_hits_is_clean_success_unlike_32601_failure(self) -> None:
         """A non-matching query returns zero hits without error; -32601 is always an error."""

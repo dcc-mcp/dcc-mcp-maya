@@ -6,12 +6,23 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+
+def _free_loopback_port() -> int:
+    """Reserve a free ephemeral port, avoiding fixed-port cross-version contention."""
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = int(sock.getsockname()[1])
+    sock.close()
+    return port
+
 
 DEFAULT_REQUIRED_VERSIONS = ("2024", "2025", "2026", "2027")
 
@@ -132,6 +143,10 @@ def verify_version(
     record["stage"] = "host_startup_only"
     record["host_probe"] = host_probe
 
+    # Core 0.22.2 skips FileRegistry registration entirely when gateway_port
+    # is 0. Use a per-version ephemeral gateway port so the runner registers
+    # the Maya instance in the isolated registry; no fixed port is shared.
+    gateway_port = _free_loopback_port()
     serve_py = ver_root / "serve.py"
     serve_py.write_text(
         (
@@ -140,7 +155,8 @@ def verify_version(
             "import maya.standalone\n"
             "maya.standalone.initialize(name='python')\n"
             "from dcc_mcp_maya.headless import serve_headless\n"
-            "serve_headless(port=0, gateway_port=0, registry_dir=os.environ['DCC_MCP_REGISTRY_DIR'])\n"
+            "serve_headless(port=0, gateway_port=int(os.environ['MAYAGATE_GATEWAY_PORT']), "
+            "registry_dir=os.environ['DCC_MCP_REGISTRY_DIR'])\n"
         ),
         encoding="utf-8",
     )
@@ -148,6 +164,7 @@ def verify_version(
     srv_env = dict(os.environ)
     srv_env["MAYA_APP_DIR"] = str(prefs_dir)
     srv_env["DCC_MCP_REGISTRY_DIR"] = str(reg_dir)
+    srv_env["MAYAGATE_GATEWAY_PORT"] = str(gateway_port)
     srv_env["DCC_MCP_DISABLE_JOB_PERSISTENCE"] = "1"
     srv_env["DCC_MCP_MAYA_JOB_STORAGE"] = ""
     srv_env["DCC_MCP_MAYA_ENABLE_GATEWAY_FAILOVER"] = "0"
@@ -269,7 +286,8 @@ def verify_version(
             "Missing discovery_mcp_url must fail closed: {}".format(neg_detail),
         )
         _require(
-            "does not expose a discovery endpoint" in neg_detail,
+            "does not expose a discovery endpoint" in neg_detail
+            or "dispatch-only sidecar without discovery_mcp_url" in neg_detail,
             "Failure must be the explicit missing-discovery diagnostic, not an unrelated error: {}".format(neg_detail),
         )
 
