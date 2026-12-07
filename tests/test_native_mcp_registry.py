@@ -8,6 +8,7 @@ These tests pin the adapter-scoped patch that closes both gaps.
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -125,3 +126,30 @@ def test_reconcile_skips_when_lock_is_held(tmp_path, monkeypatch):
             handle.close()
     else:
         pytest.skip("Windows lock contention test")
+
+
+def test_retry_keeps_job_after_two_lock_failures(monkeypatch):
+    """A second contention must not drop the queued stop deletion.
+
+    Regression for the review finding on ``d61a3f84``: the worker used to
+    clear ``_pending`` as soon as it took the job, so if the first background
+    retry also hit the lock the stale ``native_mcp_bridge_url`` was stranded.
+    """
+    attempts = []
+
+    def fake_attempt(directory, path, target_id, update):
+        attempts.append(dict(update))
+        return "retry" if len(attempts) < 3 else "ok"
+
+    monkeypatch.setattr(_native_mcp_registry, "_attempt", fake_attempt)
+    monkeypatch.setattr(_native_mcp_registry, "_RETRY_DELAY_SECS", 0.01)
+    worker = _native_mcp_registry._RetryWorker()
+    worker.submit(None, None, "local-instance", {"native_mcp_bridge_url": ""})
+    deadline = time.monotonic() + 5.0
+    while len(attempts) < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(attempts) == 3
+    deadline = time.monotonic() + 5.0
+    while worker._pending is not None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert worker._pending is None

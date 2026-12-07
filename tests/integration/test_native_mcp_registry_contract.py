@@ -145,3 +145,51 @@ def test_stopped_url_deletion_survives_registry_lock_contention(embedded_registr
             break
     assert fields["native_mcp_bridge"] == "stopped"
     assert "native_mcp_bridge_url" not in fields
+
+
+def test_stopped_url_deletion_survives_two_lock_contention_rounds(embedded_registry, tmp_path):
+    """A retry that also hits the lock must not lose the pending deletion.
+
+    Regression for the ``d61a3f84`` finding: the worker used to clear its
+    pending job before the first background attempt, so two consecutive
+    contentions stranded the stale URL even after the lock was released.
+    """
+    import os
+
+    if os.name != "nt":
+        import fcntl
+
+        lock = (tmp_path / "services.lock").open("a+b")
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        import msvcrt
+
+        lock = (tmp_path / "services.lock").open("a+b")
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+
+    server, reporter, state, read = embedded_registry
+    try:
+        state["bridge"] = "stopped"
+        # The direct attempt times out after ~2s; hold through the first
+        # background retry's ~2s window too, then release so a later retry
+        # can land.  The old worker dropped the job after that first retry.
+        reporter.snapshot(refresh=True)
+        time.sleep(4.5)
+    finally:
+        if os.name == "nt":
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
+
+    deadline = time.monotonic() + 12.0
+    fields = {}
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        fields = _native_fields(read())
+        if fields.get("native_mcp_bridge") == "stopped" and "native_mcp_bridge_url" not in fields:
+            break
+    assert fields["native_mcp_bridge"] == "stopped"
+    assert "native_mcp_bridge_url" not in fields

@@ -18,8 +18,10 @@ that Core's own Python registry helpers use.  No other row is touched.
 
 When the lock is held by another process at publish time, the patch is queued
 for a bounded background retry so a stop event is never lost just because a
-peer held the registry lock for a moment.  All operations are best effort: a
-persistently locked or missing registry is skipped without raising.
+peer held the registry lock for a moment.  The queued patch stays pending
+until it succeeds or the retry budget expires: a second lock contention must
+not discard it.  All operations are best effort: a persistently locked or
+missing registry is skipped without raising.
 """
 
 from __future__ import annotations
@@ -186,7 +188,13 @@ def _attempt(
 
 
 class _RetryWorker:
-    """Bounded daemon that retries a failed reconcile until the lock frees."""
+    """Bounded daemon that retries a failed reconcile until the lock frees.
+
+    The pending job is consumed only on success (or when the retry budget is
+    exhausted).  On another lock failure it stays queued; otherwise a second
+    contended attempt would drop a stop event before the lock was released.
+    A newer submission replaces the pending job so a fresh state wins.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -195,7 +203,7 @@ class _RetryWorker:
 
     def submit(self, directory: Path, path: Path, target_id: str, update: Dict[str, str]) -> None:
         with self._lock:
-            self._pending = (directory, path, target_id, dict(update))
+            self._pending = (time.monotonic(), directory, path, target_id, dict(update))
             if self._thread is not None and self._thread.is_alive():
                 return
             self._thread = threading.Thread(
@@ -206,19 +214,25 @@ class _RetryWorker:
             self._thread.start()
 
     def _run(self) -> None:
-        deadline = time.monotonic() + _RETRY_MAX_SECS
         while True:
             with self._lock:
                 job = self._pending
-                self._pending = None
             if job is None:
                 return
-            directory, path, target_id, update = job
-            if _attempt(directory, path, target_id, update) == "ok":
+            submitted_at, directory, path, target_id, update = job
+            result = _attempt(directory, path, target_id, update)
+            expired = time.monotonic() - submitted_at >= _RETRY_MAX_SECS
+            with self._lock:
+                still_current = self._pending is job
+                if still_current and (result == "ok" or expired):
+                    self._pending = None
+            if still_current and result == "ok":
                 return
-            if time.monotonic() >= deadline:
+            if still_current and expired:
                 logger.debug("native MCP registry reconcile gave up after lock contention")
                 return
+            # Either the attempt failed and the job stays pending, or a newer
+            # state replaced it — in both cases loop again after a short pause.
             time.sleep(_RETRY_DELAY_SECS)
 
 
