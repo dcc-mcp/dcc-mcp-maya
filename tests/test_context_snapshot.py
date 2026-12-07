@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from dcc_mcp_maya import _recovery_dialog
+from dcc_mcp_maya import _native_bridge, _native_mcp_reporter, _recovery_dialog
 from dcc_mcp_maya.context_snapshot import (
     MayaContextSnapshotProvider,
     collect_gateway_metadata,
@@ -26,8 +26,10 @@ from dcc_mcp_maya.context_snapshot import (
 
 @pytest.fixture(autouse=True)
 def _reset_recovery_dialog_state():
+    _native_mcp_reporter.reset_for_tests()
     _recovery_dialog.reset_for_tests()
     yield
+    _native_mcp_reporter.reset_for_tests()
     _recovery_dialog.reset_for_tests()
 
 
@@ -83,7 +85,13 @@ def test_provider_collects_full_snapshot_when_maya_available():
 def test_provider_returns_stub_when_cmds_unavailable():
     provider = MayaContextSnapshotProvider(cmds_provider=lambda: None)
     snap = provider()
-    assert snap == {"dcc": "maya", "pid": pytest.approx(snap["pid"]), "available": False}
+    assert snap["dcc"] == "maya"
+    assert snap["pid"] == pytest.approx(snap["pid"])
+    assert snap["available"] is False
+    # The native MCP contract is present even without Maya so a gateway can
+    # distinguish "no native MCP" from "not probed".
+    assert snap["native_mcp_bridge"] == "unsupported"
+    assert snap["native_mcp_assistant"] == "unsupported"
 
 
 def test_provider_survives_cmds_factory_exception():
@@ -147,6 +155,35 @@ def test_provider_includes_recovery_dialog_status_when_present():
     assert snap["maya_recovered"] is True
     assert snap["maya_status"] == "recovery_dialog_detected"
     assert snap["maya_recovery_dialog"]["title"] == "Maya has stopped working"
+
+
+def test_provider_merges_native_mcp_contract_keys(monkeypatch):
+    monkeypatch.setattr(
+        _native_bridge,
+        "probe_native_mcp_bridge",
+        lambda: _native_bridge.NativeMcpState(
+            supported=True,
+            bridge=_native_bridge.BRIDGE_SERVING,
+            assistant=_native_bridge.ASSISTANT_ENABLED,
+            probed_at_unix=123,
+            bridge_port=27210,
+            bridge_url="http://127.0.0.1:27210/mcp",
+            applied_tool_level="read_only",
+            token_mode="persistent",
+        ),
+    )
+    provider = MayaContextSnapshotProvider(cmds_provider=lambda: _fake_cmds())
+    snap = provider()
+    assert snap["native_mcp_bridge"] == "serving"
+    assert snap["native_mcp_bridge_url"] == "http://127.0.0.1:27210/mcp"
+    assert snap["native_mcp_assistant"] == "enabled"
+
+
+def test_provider_drops_internal_reporter_details():
+    provider = MayaContextSnapshotProvider(cmds_provider=lambda: _fake_cmds())
+    snap = provider()
+    assert "bridge" not in snap
+    assert "native_mcp_bridge_state" not in snap
 
 
 # ---------------------------------------------------------------------------

@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Optional
 
 from dcc_mcp_maya._identity import normalize_instance_id
+from dcc_mcp_maya.sidecar._metadata import METADATA_FILE_FLAG, sidecar_supports_metadata_file
 from dcc_mcp_maya.sidecar._resolver import (
     SidecarBinaryError,
     resolve_sidecar_binary,
@@ -124,6 +125,7 @@ class SidecarHandle:
     extra_env: dict = field(default_factory=dict)
     stdout_path: Optional[Path] = None
     stderr_path: Optional[Path] = None
+    metadata_file: Optional[Path] = None
 
     @property
     def is_alive(self) -> bool:
@@ -220,8 +222,10 @@ def start_sidecar(
     instance_id: Optional[str] = None,
     display_name: Optional[str] = None,
     adapter_version: Optional[str] = None,
+    app_version: Optional[str] = None,
     discovery_mcp_url: Optional[str] = None,
     gateway_name: Optional[str] = None,
+    metadata_file: Optional[Path] = None,
     extra_args: Optional[list] = None,
     extra_env: Optional[dict] = None,
     start_qt_server_fn=None,
@@ -253,6 +257,13 @@ def start_sidecar(
             the row (``--adapter-version``). The plug-in passes its own
             ``VERSION`` here so gateway and admin diagnostics can report
             adapter generations.
+        app_version: host application version (``--app-version``, env
+            ``DCC_MCP_APP_VERSION``). This is the value the gateway shows as
+            the instance ``version``; without it a sidecar row reports
+            ``version: null`` and the display id degrades to
+            ``maya@unknown-…``. Cores older than the flag's introduction
+            simply ignore the environment variable, so this is safe to pass
+            unconditionally.
         discovery_mcp_url: read-only in-process MCP/REST endpoint used by
             the gateway for ``tools/list``, schema describe, resources,
             prompts, and admin skill inventory. Tool calls still route
@@ -261,6 +272,10 @@ def start_sidecar(
             ``--gateway-name``. Keep this stable per workstation; do
             not derive it from a scene because the standalone gateway
             may outlive the Maya instance that launched it.
+        metadata_file: adapter metadata file forwarded to
+            ``--metadata-file`` when the binary lists that flag in
+            ``sidecar --help``; otherwise ignored. The returned handle's
+            ``metadata_file`` is set only when the flag was passed.
         extra_args: additional CLI args appended after the standard set.
             For one-off flags that do not deserve a first-class kwarg.
         extra_env: environment overrides for the subprocess. Merged on
@@ -301,6 +316,11 @@ def start_sidecar(
     spawn_env = os.environ.copy()
     if extra_env:
         spawn_env.update(extra_env)
+    if app_version:
+        # Older cores write ``version: null`` for sidecar rows and do not
+        # accept ``--app-version``; the env var is the portable signal and the
+        # flag is added below only when the installed core understands it.
+        spawn_env["DCC_MCP_APP_VERSION"] = str(app_version)
 
     try:
         from dcc_mcp_core.install_lifecycle import build_sidecar_command  # noqa: PLC0415
@@ -333,17 +353,11 @@ def start_sidecar(
     }
     if discovery_mcp_url:
         launch_kwargs["discovery_mcp_url"] = discovery_mcp_url
-    try:
-        launch_contract = build_sidecar_command(**launch_kwargs)
-    except TypeError as exc:
-        if "discovery_mcp_url" not in str(exc):
-            raise
-        launch_kwargs.pop("discovery_mcp_url", None)
-        logger.debug(
-            "dcc-mcp-maya: core sidecar helper does not accept discovery_mcp_url; "
-            "continuing without sidecar discovery endpoint metadata"
-        )
-        launch_contract = build_sidecar_command(**launch_kwargs)
+    if app_version:
+        launch_kwargs["app_version"] = str(app_version)
+    if metadata_file is not None and sidecar_supports_metadata_file(binary):
+        launch_kwargs["metadata_file"] = str(metadata_file)
+    launch_contract = _build_sidecar_command_compat(build_sidecar_command, launch_kwargs)
     if not launch_contract.get("success"):
         _stop_qt_server(stop_qt_server_fn)
         reason = launch_contract.get("reason") or "invalid_sidecar_launch"
@@ -351,6 +365,7 @@ def start_sidecar(
         raise SidecarSpawnError("failed to build sidecar launch command ({0}): {1}".format(reason, message))
 
     cmd = list(launch_contract["command"])
+    passed_metadata_file = _passed_metadata_file(cmd, metadata_file)
     spawn_env.update(dict(launch_contract.get("environment", {}).get("set", {})))
     spawn_env[ENV_GATEWAY_REMOTE_HOST] = gateway_remote_host
     spawn_env[ENV_GATEWAY_REMOTE_PORT] = str(gateway_remote_port)
@@ -391,6 +406,7 @@ def start_sidecar(
         extra_env=dict(extra_env or {}),
         stdout_path=stdio.get("stdout_path"),
         stderr_path=stdio.get("stderr_path"),
+        metadata_file=passed_metadata_file,
     )
 
 
@@ -443,6 +459,49 @@ def stop_sidecar(
 
 
 # ── internal helpers ──────────────────────────────────────────────
+
+
+_OPTIONAL_LAUNCH_KWARGS = ("app_version", "discovery_mcp_url", "metadata_file")
+
+
+def _passed_metadata_file(cmd: list, metadata_file: Optional[Path]) -> Optional[Path]:
+    """Return *metadata_file* only when ``cmd`` passes exactly that file.
+
+    A ``--metadata-file`` supplied by the caller through ``extra_args`` is
+    theirs to manage, so the adapter does not attach its own writer to it.
+    """
+    if metadata_file is None:
+        return None
+    expected = str(metadata_file)
+    for index, arg in enumerate(cmd[:-1]):
+        if arg == METADATA_FILE_FLAG and cmd[index + 1] == expected:
+            return Path(metadata_file)
+    return None
+
+
+def _build_sidecar_command_compat(build_fn, launch_kwargs: dict) -> dict:
+    """Call core's ``build_sidecar_command`` while tolerating older cores.
+
+    Newer optional kwargs are dropped one at a time when the installed core
+    rejects them with ``TypeError``; any other ``TypeError`` propagates.
+    """
+    kwargs = dict(launch_kwargs)
+    while True:
+        try:
+            return build_fn(**kwargs)
+        except TypeError as exc:
+            message = str(exc)
+            unsupported = next(
+                (name for name in _OPTIONAL_LAUNCH_KWARGS if name in kwargs and name in message),
+                None,
+            )
+            if unsupported is None:
+                raise
+            kwargs.pop(unsupported)
+            logger.debug(
+                "dcc-mcp-maya: core sidecar helper does not accept %s; continuing without it",
+                unsupported,
+            )
 
 
 def _start_qt_server(port, start_qt_server_fn):

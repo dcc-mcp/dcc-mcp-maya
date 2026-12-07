@@ -40,6 +40,8 @@ from dcc_mcp_core.server_base import DccServerBase
 from dcc_mcp_maya import (
     _env,
     _executor,
+    _native_mcp_reporter,
+    _native_mcp_watch,
     _project_tools,
     _readiness,
     _resources,
@@ -475,6 +477,14 @@ class MayaMcpServer(DccServerBase):
         (``Interrupted``) and returns before the HTTP handler that
         originally enqueued the job gives up and closes the response.
         """
+        binding = getattr(self, "_native_mcp_binding", None)
+        if binding is not None:
+            binding.close()
+            self._native_mcp_binding = None
+        watch = getattr(self, "_native_mcp_watch", None)
+        if watch is not None:
+            watch.uninstall()
+            self._native_mcp_watch = None
         dispatcher = self._maya_dispatcher
         if dispatcher is not None:
             try:
@@ -544,6 +554,7 @@ class MayaMcpServer(DccServerBase):
         """Run core skill discovery without re-entering Maya's phase pipeline."""
         minimal_mode = self._build_minimal_mode_config(context.minimal)
         self._configure_skill_load_transform()
+        self._bind_native_mcp_metadata()
         super().register_builtin_actions(
             extra_skill_paths=context.extra_skill_paths,
             include_bundled=context.include_bundled,
@@ -586,6 +597,43 @@ class MayaMcpServer(DccServerBase):
             )
         except Exception as exc:  # noqa: BLE001
             logger.debug("[%s] resources registration failed: %s", "maya", exc)
+
+    def _bind_native_mcp_metadata(self) -> None:
+        """Publish the ``native_mcp_*`` contract into this server's registry row.
+
+        The binding stages the keys into ``config.instance_metadata`` (read at
+        registration) and pushes updates through
+        ``handle.update_gateway_metadata`` whenever the reporter re-probes.
+        The initial probe happens here, on the main thread, so the first
+        registration already carries the contract.
+        """
+        if getattr(self, "_native_mcp_binding", None) is not None:
+            return
+        try:
+            self._native_mcp_binding = _native_mcp_reporter.install_registry_binding(self)
+            if self._native_mcp_binding is not None:
+                # Publish the (possibly off-main-thread) sample directly so the
+                # first registration does not depend on the reporter notifying
+                # from the main thread.
+                state = _native_mcp_reporter.get_reporter().snapshot(refresh=True)
+                self._native_mcp_binding.publish(state)
+                self._install_native_mcp_watch()
+        except Exception as exc:  # noqa: BLE001 - never block startup
+            logger.debug("[%s] native MCP metadata binding failed: %s", self._dcc_name, exc)
+
+    def _install_native_mcp_watch(self) -> None:
+        """Re-sample when Autodesk writes a contract-relevant ``mcp*`` optionVar."""
+        if getattr(self, "_native_mcp_watch", None) is not None:
+            return
+        self._native_mcp_watch = _native_mcp_watch.NativeMcpStateWatch(_native_mcp_reporter.get_reporter())
+        self._native_mcp_watch.install()
+
+    def refresh_native_mcp_metadata(self) -> None:
+        """Re-sample the native bridge (TTL-bounded); listeners publish changes."""
+        try:
+            _native_mcp_reporter.get_reporter().snapshot()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[%s] native MCP metadata refresh failed: %s", self._dcc_name, exc)
 
     def _strict_skill_scan(
         self,
@@ -768,7 +816,14 @@ class MayaMcpServer(DccServerBase):
         version is actually executing and warns on distribution drift.
         """
         self._run_version_self_check()
-        return super().start()
+        handle = super().start()
+        # Core seeds the embedded registry row before this binding can stage
+        # host-observed state.  Republish once the handle exists so the first
+        # row carries the native MCP contract immediately (issue #630).
+        binding = getattr(self, "_native_mcp_binding", None)
+        if binding is not None:
+            binding.reconcile()
+        return handle
 
     def _upgrade_to_gateway(self) -> bool:
         """Promote to gateway on the Maya UI thread when possible.
@@ -779,29 +834,39 @@ class MayaMcpServer(DccServerBase):
         ``Runtime::block_on`` — that path must match the initial bootstrap
         thread (Maya main thread) so promotion and MCP restart stay reliable.
         """
+
+        def promoted() -> bool:
+            result = parent_upgrade()
+            # Promotion rebuilds the handle and re-registers with a fresh
+            # instance id; reapply the contract to that new row.
+            binding = getattr(self, "_native_mcp_binding", None)
+            if binding is not None:
+                binding.reconcile()
+            return result
+
+        parent_upgrade = super()._upgrade_to_gateway
         try:
             import maya.cmds as cmds  # noqa: PLC0415
             import maya.utils as mu  # noqa: PLC0415
         except ImportError:
-            return super()._upgrade_to_gateway()
+            return promoted()
 
         try:
             if bool(cmds.about(batch=True)):
-                return super()._upgrade_to_gateway()
+                return promoted()
         except Exception as exc:  # noqa: BLE001
             logger.warning("[%s] cmds.about(batch) failed during gateway promotion: %s", self._dcc_name, exc)
-            return super()._upgrade_to_gateway()
+            return promoted()
 
         try:
-            parent_upgrade = super()._upgrade_to_gateway
-            return bool(mu.executeInMainThreadWithResult(parent_upgrade))
+            return bool(mu.executeInMainThreadWithResult(promoted))
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "[%s] executeInMainThreadWithResult gateway promotion failed: %s — falling back",
                 self._dcc_name,
                 exc,
             )
-            return super()._upgrade_to_gateway()
+            return promoted()
 
     def publish_capability_snapshot(self, *, reason: str = "manual") -> bool:
         """Push current Maya context into the gateway registry.
@@ -824,6 +889,10 @@ class MayaMcpServer(DccServerBase):
         """
         if not self.is_running:
             return False
+        # Refresh the native MCP contract at the same cadence as the rest of
+        # the capability snapshot.  The reporter caches for ~5 s, so this
+        # costs at most one ``cmds.mcpBridge(query=True)`` per heartbeat.
+        self.refresh_native_mcp_metadata()
         gateway_port = getattr(self._config, "gateway_port", 0)
         if not gateway_port or gateway_port <= 0:
             # Single-process mode: nothing to publish to.

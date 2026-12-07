@@ -256,6 +256,7 @@ _menu_name = "DccMcpMenu"
 _restart_lock = threading.Lock()  # prevent overlapping restart calls
 _shutdown_coordinator = None  # Issue #186 — safety-net composition root
 _sidecar_handle = None  # RFC #998 — default-on dcc-mcp-server sidecar subprocess
+_sidecar_metadata_sink = None  # mirrors native_mcp_* keys into the sidecar row
 _original_autosave_enabled = None  # Maya AutoSave persistent snooze — see _disable_autosave_for_session
 _crash_reporter_suppressed_by_plugin = False
 _crash_reporter_previous_option_var = None
@@ -912,6 +913,7 @@ def _maybe_spawn_sidecar() -> bool:
             is_sidecar_mode_enabled,
             start_sidecar,
         )
+        from dcc_mcp_maya.sidecar._metadata import resolve_native_mcp_metadata_file  # noqa: PLC0415
     except ImportError:
         # Package unavailable (older dcc-mcp-maya wheel) — silent no-op.
         # The in-process server remains available when the sidecar package
@@ -941,10 +943,12 @@ def _maybe_spawn_sidecar() -> bool:
         # plugin no longer needs to mirror core's path resolution here.
         _sidecar_handle = start_sidecar(
             adapter_version=VERSION,
+            app_version=_resolve_host_app_version(),
             display_name=_resolve_sidecar_display_name(),
             discovery_mcp_url=_handle.mcp_url() if _handle is not None else None,
             gateway_name=_resolve_gateway_name(),
             instance_id=_resolve_instance_id(),
+            metadata_file=resolve_native_mcp_metadata_file(os.getpid()),
         )
     except SidecarSpawnError as exc:
         _record_bootstrap_stage("sidecar_spawn", "failed", error_type=type(exc).__name__)
@@ -965,9 +969,47 @@ def _maybe_spawn_sidecar() -> bool:
         "succeeded",
         sidecar_pid=getattr(_sidecar_handle.proc, "pid", None),
     )
+    _attach_sidecar_metadata_sink(_sidecar_handle)
     _print_sidecar_info(_sidecar_handle)
     _probe_gateway_health_deferred(_sidecar_handle)
     return True
+
+
+def _attach_sidecar_metadata_sink(handle) -> None:  # noqa: ANN001
+    """Mirror native MCP state into the sidecar row when the channel exists.
+
+    ``SidecarHandle.metadata_file`` is a :class:`~pathlib.Path` only when the
+    sidecar was launched with ``--metadata-file``; anything else means the
+    channel is unavailable.
+    """
+    global _sidecar_metadata_sink
+
+    metadata_file = getattr(handle, "metadata_file", None)
+    if not isinstance(metadata_file, Path):
+        return
+    try:
+        from dcc_mcp_maya.sidecar._metadata import (  # noqa: PLC0415
+            attach_native_mcp_sink,
+            sweep_orphan_metadata_files,
+        )
+
+        sweep_orphan_metadata_files(metadata_file.parent)
+        _sidecar_metadata_sink = attach_native_mcp_sink(metadata_file)
+    except Exception as exc:  # noqa: BLE001 - metadata is optional
+        logger.debug("dcc-mcp-maya: sidecar metadata sink unavailable: %s", exc)
+        _sidecar_metadata_sink = None
+
+
+def _close_sidecar_metadata_sink() -> None:
+    global _sidecar_metadata_sink
+
+    sink, _sidecar_metadata_sink = _sidecar_metadata_sink, None
+    if sink is None:
+        return
+    try:
+        sink.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("dcc-mcp-maya: sidecar metadata sink close failed: %s", exc)
 
 
 def _print_sidecar_info(handle) -> None:  # noqa: ANN001
@@ -1227,6 +1269,7 @@ def _stop_sidecar_if_running() -> None:
     """
     global _sidecar_handle
 
+    _close_sidecar_metadata_sink()
     if _sidecar_handle is None:
         return
     try:
@@ -1326,6 +1369,22 @@ def _resolve_sidecar_display_name() -> str:
         logger.debug("Maya version lookup for sidecar display name failed: %s", exc)
         version = "unknown"
     return "Maya {0} pid {1}".format(version, os.getpid())
+
+
+def _resolve_host_app_version() -> str:
+    """Return Maya's version for the sidecar registry row.
+
+    Core 0.22.2 writes ``version: null`` for per-DCC sidecar rows because the
+    Rust sidecar never had a host-version source.  Newer cores honour
+    ``--app-version`` / ``DCC_MCP_APP_VERSION``; older ones ignore both, so
+    passing it unconditionally is safe and future-proof.
+    """
+    try:
+        version = str(cmds.about(version=True)).strip()
+    except Exception as exc:  # noqa: BLE001 - display/diagnostic only
+        logger.debug("Maya version lookup for sidecar app version failed: %s", exc)
+        return ""
+    return "" if version.lower() == "unknown" else version
 
 
 def _resolve_gateway_name() -> str:

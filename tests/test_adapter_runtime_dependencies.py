@@ -52,6 +52,26 @@ OPTIONAL_IMPORTS = {
         "_metadata_module",
         "importlib_metadata",
     ): "Missing backport uses stdlib metadata scan",
+    (
+        PACKAGE + "_native_mcp_registry.py",
+        "_lock_byte",
+        "msvcrt",
+    ): "Platform stdlib for the registry byte lock on Windows; only imported on nt",
+    (
+        PACKAGE + "_native_mcp_registry.py",
+        "_lock_byte",
+        "fcntl",
+    ): "Platform stdlib for the registry byte lock on POSIX; only imported off nt",
+    (
+        PACKAGE + "_native_mcp_registry.py",
+        "_unlock_byte",
+        "msvcrt",
+    ): "Matching unlock for the Windows registry byte lock",
+    (
+        PACKAGE + "_native_mcp_registry.py",
+        "_unlock_byte",
+        "fcntl",
+    ): "Matching unlock for the POSIX registry byte lock",
 }
 
 # Nonliteral import expressions require individual review. Fixed host candidates
