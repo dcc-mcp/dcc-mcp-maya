@@ -36,6 +36,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     import maya.standalone  # noqa: PLC0415
 
+    os.environ.setdefault("DCC_MCP_MAYA_SKIP_AUTOLOAD", "1")
+    maya.standalone.initialize(name="python")
+
+    # Import adapter symbols AFTER maya.standalone.initialize() so userSetup.py
+    # module-root sys.path resolution loads a single consistent dcc_mcp_core._core.
     from dcc_mcp_maya.__version__ import __version__  # noqa: PLC0415
     from dcc_mcp_maya.headless import serve_headless  # noqa: PLC0415
 
@@ -49,8 +54,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         }
         print(json.dumps(record) if args.as_json else "Maya MCP server started: " + server.mcp_url, flush=True)
 
-    os.environ.setdefault("DCC_MCP_MAYA_SKIP_AUTOLOAD", "1")
-    maya.standalone.initialize(name="python")
     try:
         serve_headless(
             port=args.port,
