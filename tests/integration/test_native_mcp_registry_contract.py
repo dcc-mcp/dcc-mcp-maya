@@ -9,9 +9,11 @@ and heartbeat are real.  This pins the two review findings on PR #630:
 
 from __future__ import annotations
 
+import inspect
 import json
 import socket
 import time
+from contextlib import contextmanager
 
 import pytest
 
@@ -22,6 +24,32 @@ pytestmark = pytest.mark.integration
 
 def _native_fields(metadata):
     return {k: v for k, v in metadata.items() if k.startswith("native_mcp_")}
+
+
+@contextmanager
+def hold_registry_lock(directory):
+    """Hold the real ``services.lock`` first byte, cross-platform."""
+    import os
+
+    with (directory / "services.lock").open("a+b") as handle:
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 @pytest.fixture()
@@ -331,3 +359,105 @@ def test_stop_submitted_at_worker_exit_removes_url(embedded_registry, tmp_path, 
             break
     assert fields["native_mcp_bridge"] == "stopped"
     assert "native_mcp_bridge_url" not in fields
+
+
+def test_stop_at_worker_exit_commit_removes_url(embedded_registry, tmp_path, monkeypatch):
+    """A stop enqueued at the worker's exit decision must still clear the URL.
+
+    Regression for the ``73020851`` finding: the existing exit-window test
+    queued its jobs while the first worker was still blocked inside its
+    attempt, so the worker never reached its exit commit and both the buggy
+    and fixed implementations passed.  This test drives the worker to a
+    *stale* outcome (the exit branch), then holds the real registry lock and
+    enqueues a fresh stop while the worker is between that decision and its
+    return.  The buggy ``95165be8`` worker cleared ``_pending`` and returned
+    with no live thread to drain the new job, stranding the stale URL.  The
+    fixed worker commits its exit and the ``active`` marker under one lock, so
+    the new submission starts a replacement that deletes the URL on unlock.
+    """
+    import threading
+
+    from dcc_mcp_maya import _native_mcp_registry as registry
+
+    server, reporter, state, read = embedded_registry
+    directory = tmp_path
+
+    def publish(bridge):
+        state["bridge"] = bridge
+        reporter.snapshot(refresh=True)
+
+    # Locate the worker's outer exit check — after the pending job is cleared
+    # and before the thread returns — in both the fixed and the parent form.
+    lines, first_lineno = inspect.getsourcelines(registry._RetryWorker._run)
+    exit_lineno = next(
+        first_lineno + offset
+        for offset, line in enumerate(lines)
+        if line.startswith("            ")
+        and not line.startswith("                ")
+        and line.strip()
+        in (
+            'if still_current and result in ("ok", "stale"):',
+            "if exiting:",
+        )
+    )
+
+    actual_attempt = registry._attempt
+    picked = threading.Event()
+    run_old = threading.Event()
+    at_exit = threading.Event()
+    exit_now = threading.Event()
+    stale_results = []
+
+    def pause_old_attempt(reg_dir, reg_path, target_id, update):
+        if threading.current_thread().name == "dcc-mcp-native-mcp-registry":
+            picked.set()
+            assert run_old.wait(15)
+        result = actual_attempt(reg_dir, reg_path, target_id, update)
+        if threading.current_thread().name == "dcc-mcp-native-mcp-registry":
+            stale_results.append(result)
+        return result
+
+    def trace_exit(frame, event, arg):
+        if frame.f_code is not registry._RetryWorker._run.__code__:
+            return None
+        if event == "line" and frame.f_lineno == exit_lineno and frame.f_locals.get("result") == "stale":
+            at_exit.set()
+            assert exit_now.wait(15)
+        return trace_exit
+
+    monkeypatch.setattr(registry, "_attempt", pause_old_attempt)
+    threading.settrace(trace_exit)
+    try:
+        assert "native_mcp_bridge_url" in read()
+        # Hold the real lock while a stop is queued, then supersede it with a
+        # serving sample so the held job resolves stale and the worker heads
+        # for its exit.  Pause it at that exit decision.
+        with hold_registry_lock(directory):
+            publish("stopped")
+            assert picked.wait(5)
+        publish("serving")
+        run_old.set()
+        assert at_exit.wait(5)
+        assert stale_results == ["stale"]
+        # Lock held again: enqueue a fresh stop while the old worker sits
+        # between its exit commit and return.  The buggy worker leaves it
+        # pending with no live thread; the fixed one starts a replacement.
+        with hold_registry_lock(directory):
+            publish("stopped")
+            assert registry._retry_worker._pending is not None
+            assert registry._retry_worker._thread.is_alive()
+        exit_now.set()
+
+        deadline = time.monotonic() + 12.0
+        fields = {}
+        while time.monotonic() < deadline:
+            time.sleep(0.2)
+            fields = _native_fields(read())
+            if fields.get("native_mcp_bridge") == "stopped" and "native_mcp_bridge_url" not in fields:
+                return
+        assert fields.get("native_mcp_bridge") == "stopped"
+        pytest.fail("stop enqueued at worker exit was stranded")
+    finally:
+        run_old.set()
+        exit_now.set()
+        threading.settrace(None)
