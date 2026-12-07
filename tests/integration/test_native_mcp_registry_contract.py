@@ -273,3 +273,61 @@ def test_stopped_url_deletion_survives_two_lock_contention_rounds(embedded_regis
             break
     assert fields["native_mcp_bridge"] == "stopped"
     assert "native_mcp_bridge_url" not in fields
+
+
+def test_stop_submitted_at_worker_exit_removes_url(embedded_registry, tmp_path, monkeypatch):
+    """A stop queued as the worker exits must still clear the registry URL.
+
+    Regression for the ``95165be8`` finding: the worker could commit to exit
+    while a newly enqueued stop saw the old thread alive and skipped starting
+    a replacement.  The real registry then kept advertising the stale URL.
+    """
+    import threading
+
+    from dcc_mcp_maya import _native_mcp_registry as registry
+    from dcc_mcp_maya import _native_mcp_reporter as reporter_mod
+
+    server, reporter, state, read = embedded_registry
+    state["bridge"] = "serving"
+    reporter.snapshot(refresh=True)
+    assert "native_mcp_bridge_url" in read()
+
+    # Build the same stop payload the reporter produces, including the URL
+    # deletion keys, and target the local instance in the real registry.
+    instance_id = str(server._handle.instance_id)
+    state["bridge"] = "stopped"
+    stop_state = reporter.snapshot(refresh=True)
+    update = reporter_mod.NativeMcpReporter.registry_update(stop_state)
+
+    actual_attempt = registry._attempt
+    worker_gate = threading.Event()
+    worker_go = threading.Event()
+
+    def pause_worker(directory, path, target_id, job_update):
+        if threading.current_thread().name == "dcc-mcp-native-mcp-registry":
+            worker_gate.set()
+            assert worker_go.wait(10)
+        return actual_attempt(directory, path, target_id, job_update)
+
+    monkeypatch.setattr(registry, "_attempt", pause_worker)
+    worker = registry._RetryWorker()
+    monkeypatch.setattr(registry, "_retry_worker", worker)
+    directory = tmp_path
+    path = tmp_path / "services.json"
+    try:
+        worker.submit(directory, path, instance_id, dict(update))
+        assert worker_gate.wait(5)
+        # While that worker is paused, a newer stop replaces the pending job.
+        worker.submit(directory, path, instance_id, dict(update))
+    finally:
+        worker_go.set()
+
+    deadline = time.monotonic() + 10.0
+    fields = {}
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        fields = _native_fields(read())
+        if fields.get("native_mcp_bridge") == "stopped":
+            break
+    assert fields["native_mcp_bridge"] == "stopped"
+    assert "native_mcp_bridge_url" not in fields

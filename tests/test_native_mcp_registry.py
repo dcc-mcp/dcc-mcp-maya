@@ -189,3 +189,39 @@ def test_superseded_retry_is_discarded(monkeypatch):
     # The worker must not retry a job that a newer submission superseded.
     time.sleep(0.3)
     assert len(attempts) == 1
+
+
+def test_submit_while_worker_busy_is_drained(monkeypatch):
+    """A submit arriving while the worker retries must still be processed.
+
+    Regression for the ``95165be8`` finding: a stop enqueued while the worker
+    was about to exit could sit pending with no live thread to drain it.  The
+    worker commits its exit decision and the active marker under one lock,
+    so a concurrent submit either joins the running worker or starts a new
+    one; the queue is never left stranded.
+    """
+    attempts = []
+    release = threading.Event()
+    in_attempt = threading.Event()
+
+    def gated_attempt(directory, path, target_id, update):
+        attempts.append(dict(update))
+        if len(attempts) == 1:
+            in_attempt.set()
+            assert release.wait(5)
+        return "ok"
+
+    monkeypatch.setattr(_native_mcp_registry, "_attempt", gated_attempt)
+    monkeypatch.setattr(_native_mcp_registry, "_RETRY_DELAY_SECS", 0.01)
+    worker = _native_mcp_registry._RetryWorker()
+
+    worker.submit(None, None, "local-instance", {"native_mcp_bridge": "serving"})
+    assert in_attempt.wait(5)
+    worker.submit(None, None, "local-instance", {"native_mcp_bridge": "stopped"})
+    release.set()
+
+    deadline = time.monotonic() + 5.0
+    while worker._pending is not None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert worker._pending is None
+    assert [a["native_mcp_bridge"] for a in attempts] == ["serving", "stopped"]

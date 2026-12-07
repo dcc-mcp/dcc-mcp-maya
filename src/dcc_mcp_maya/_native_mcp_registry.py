@@ -235,12 +235,17 @@ class _RetryWorker:
         self._lock = threading.Lock()
         self._pending: Optional[tuple] = None
         self._thread: Optional[threading.Thread] = None
+        # Set only while a worker is between claiming the pending job and
+        # deciding whether to keep running.  A submit() that sees no active
+        # worker starts a fresh thread even if an old one is still unwinding.
+        self._active = False
 
     def submit(self, directory: Path, path: Path, target_id: str, update: Dict[str, str]) -> None:
         with self._lock:
             self._pending = (time.monotonic(), directory, path, target_id, dict(update))
-            if self._thread is not None and self._thread.is_alive():
+            if self._active:
                 return
+            self._active = True
             self._thread = threading.Thread(
                 target=self._run,
                 name="dcc-mcp-native-mcp-registry",
@@ -252,18 +257,25 @@ class _RetryWorker:
         while True:
             with self._lock:
                 job = self._pending
-            if job is None:
-                return
+                if job is None:
+                    self._active = False
+                    return
             submitted_at, directory, path, target_id, update = job
             result = _attempt(directory, path, target_id, update)
             expired = time.monotonic() - submitted_at >= _RETRY_MAX_SECS
             with self._lock:
                 still_current = self._pending is job
-                if still_current and (result in ("ok", "stale") or expired):
+                done = result in ("ok", "stale") or expired
+                # Commit to exit under the same lock submit() uses.  A submit()
+                # arriving after this point starts a fresh worker instead of
+                # trusting one that has already decided to return.
+                exiting = still_current and done
+                if exiting:
                     self._pending = None
-            if still_current and result in ("ok", "stale"):
-                return
-            if still_current and expired:
+                    self._active = False
+            if exiting:
+                if result in ("ok", "stale"):
+                    return
                 logger.debug("native MCP registry reconcile gave up after lock contention")
                 return
             # Either the attempt failed and the job stays pending, or a newer
