@@ -18,11 +18,6 @@ BOOTSTRAP_ERROR_DIR_ENV = "DCC_MCP_MAYA_BOOTSTRAP_ERROR_DIR"
 SKIP_AUTOLOAD_ENV = "DCC_MCP_MAYA_SKIP_AUTOLOAD"
 
 
-def _autoload_disabled() -> bool:
-    """Return True when a foreground CLI session owns server startup."""
-    return os.environ.get(SKIP_AUTOLOAD_ENV, "").strip().lower() in ("1", "true", "yes", "on")
-
-
 #: DCC identifier stamped onto every record. Keep in sync with
 #: ``dcc_mcp_maya.install.DCC_TYPE``: core keys its own host-error log on the
 #: same value, so a cross-referencing operator sees one name for one host.
@@ -120,6 +115,11 @@ WATCHDOG_WORST_CASE_SECS = WATCHDOG_GRACE_SECS * (WATCHDOG_MAX_ATTEMPTS + 1)
 #: never rewrite it -- a new marker per retry would let attempt N's retirement
 #: mask attempt N+1's hang.
 _RUN_MARKER = {"marker": None, "watchdog_armed": False}
+
+
+def _autoload_disabled() -> bool:
+    """Return True when a foreground CLI session owns server startup."""
+    return os.environ.get(SKIP_AUTOLOAD_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _bootstrap_watch() -> Optional[ModuleType]:

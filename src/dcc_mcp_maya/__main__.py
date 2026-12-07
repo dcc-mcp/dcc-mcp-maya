@@ -36,8 +36,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     import maya.standalone  # noqa: PLC0415
 
-    os.environ.setdefault("DCC_MCP_MAYA_SKIP_AUTOLOAD", "1")
-    maya.standalone.initialize(name="python")
+    prior_skip_autoload = os.environ.get("DCC_MCP_MAYA_SKIP_AUTOLOAD")
+    if prior_skip_autoload is None:
+        os.environ["DCC_MCP_MAYA_SKIP_AUTOLOAD"] = "1"
+    try:
+        maya.standalone.initialize(name="python")
+    finally:
+        if prior_skip_autoload is None:
+            os.environ.pop("DCC_MCP_MAYA_SKIP_AUTOLOAD", None)
+        else:
+            os.environ["DCC_MCP_MAYA_SKIP_AUTOLOAD"] = prior_skip_autoload
 
     # Import adapter symbols AFTER maya.standalone.initialize() so userSetup.py
     # module-root sys.path resolution loads a single consistent dcc_mcp_core._core.
