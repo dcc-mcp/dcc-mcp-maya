@@ -16,8 +16,10 @@ channel, so this module applies a small, targeted patch directly to **this
 adapter's own row**, using the same ``services.lock`` first-byte protocol
 that Core's own Python registry helpers use.  No other row is touched.
 
-All operations are best effort: a locked or missing registry is simply
-skipped and retried on the next reporter sample.
+When the lock is held by another process at publish time, the patch is queued
+for a bounded background retry so a stop event is never lost just because a
+peer held the registry lock for a moment.  All operations are best effort: a
+persistently locked or missing registry is skipped without raising.
 """
 
 from __future__ import annotations
@@ -26,10 +28,11 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator
+from typing import Any, Dict, Iterator, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +41,50 @@ __all__ = ["reconcile_instance_metadata"]
 _LOCK_TIMEOUT_SECS = 2.0
 _RETRY_DELAY_SECS = 0.1
 _ROW_WAIT_SECS = 1.0
+_RETRY_MAX_SECS = 15.0
 _REGISTRY_FILE = "services.json"
 _LOCK_FILE = "services.lock"
+
+
+def _lock_byte(handle: Any, timeout_secs: float) -> bool:
+    """Take the registry lock byte without blocking past *timeout_secs*."""
+    if os.name == "nt":
+        try:
+            import msvcrt
+        except ImportError:
+            return False
+        deadline = time.monotonic() + timeout_secs
+        while True:
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                return True
+            except OSError:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(_RETRY_DELAY_SECS)
+    try:
+        import fcntl
+    except ImportError:
+        return False
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _unlock_byte(handle: Any) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except (ImportError, OSError):
+        pass
 
 
 @contextmanager
@@ -48,44 +93,13 @@ def _registry_lock(lock_path: Path, timeout_secs: float) -> Iterator[bool]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as handle:
         handle.seek(0)
-        acquired = False
+        acquired = _lock_byte(handle, timeout_secs)
         try:
-            if os.name == "nt":
-                import msvcrt
-
-                deadline = time.monotonic() + timeout_secs
-                while True:
-                    try:
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                        acquired = True
-                        break
-                    except OSError:
-                        if time.monotonic() >= deadline:
-                            break
-                        time.sleep(_RETRY_DELAY_SECS)
-            else:
-                import fcntl
-
-                try:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    acquired = True
-                except OSError:
-                    pass
             yield acquired
         finally:
             if acquired:
                 handle.seek(0)
-                try:
-                    if os.name == "nt":
-                        import msvcrt
-
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                    else:
-                        import fcntl
-
-                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    pass
+                _unlock_byte(handle)
 
 
 def _load_rows(path: Path) -> Any:
@@ -121,6 +135,96 @@ def _atomic_write(path: Path, data: Any) -> None:
         raise
 
 
+def _merge_row(data: Any, target_id: str, update: Dict[str, str]) -> bool:
+    """Merge *update* into the row with *target_id* in place.
+
+    Returns ``True`` when a matching row was found and patched.
+    """
+    row = next(
+        (item for item in _iter_rows(data) if str(item.get("instance_id", "")) == target_id),
+        None,
+    )
+    if row is None:
+        return False
+    metadata = row.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+        row["metadata"] = metadata
+    for key, value in update.items():
+        key = str(key)
+        value = str(value)
+        if value:
+            metadata[key] = value
+        else:
+            metadata.pop(key, None)
+    return True
+
+
+def _attempt(
+    directory: Path,
+    path: Path,
+    target_id: str,
+    update: Dict[str, str],
+) -> str:
+    """One patch attempt. Returns ``"ok"``, ``"retry"`` or ``"missing"``."""
+    deadline = time.monotonic() + _ROW_WAIT_SECS
+    while True:
+        try:
+            with _registry_lock(directory / _LOCK_FILE, _LOCK_TIMEOUT_SECS) as acquired:
+                if not acquired:
+                    return "retry"
+                data = _load_rows(path)
+                if not _merge_row(data, target_id, update):
+                    if time.monotonic() < deadline:
+                        continue
+                    return "missing"
+                _atomic_write(path, data)
+                return "ok"
+        except (OSError, ValueError, TypeError) as exc:
+            logger.debug("native MCP registry reconcile failed: %s", exc)
+            return "retry"
+
+
+class _RetryWorker:
+    """Bounded daemon that retries a failed reconcile until the lock frees."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pending: Optional[tuple] = None
+        self._thread: Optional[threading.Thread] = None
+
+    def submit(self, directory: Path, path: Path, target_id: str, update: Dict[str, str]) -> None:
+        with self._lock:
+            self._pending = (directory, path, target_id, dict(update))
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._thread = threading.Thread(
+                target=self._run,
+                name="dcc-mcp-native-mcp-registry",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def _run(self) -> None:
+        deadline = time.monotonic() + _RETRY_MAX_SECS
+        while True:
+            with self._lock:
+                job = self._pending
+                self._pending = None
+            if job is None:
+                return
+            directory, path, target_id, update = job
+            if _attempt(directory, path, target_id, update) == "ok":
+                return
+            if time.monotonic() >= deadline:
+                logger.debug("native MCP registry reconcile gave up after lock contention")
+                return
+            time.sleep(_RETRY_DELAY_SECS)
+
+
+_retry_worker = _RetryWorker()
+
+
 def reconcile_instance_metadata(
     registry_dir: Any,
     instance_id: Any,
@@ -131,51 +235,15 @@ def reconcile_instance_metadata(
     Empty values in *update* delete the matching metadata key, matching the
     contract of :meth:`NativeMcpReporter.registry_update`.  The row is
     selected by the exact ``instance_id`` of the local embedded handle; an
-    unknown id is a no-op.  Returns ``True`` when a row was patched.
+    unknown id is a no-op.  On lock contention the write is queued for a
+    bounded background retry.  Returns ``True`` when patched immediately.
     """
     if not registry_dir or not instance_id or not update:
         return False
     directory = Path(str(registry_dir))
-    target_id = str(instance_id)
     path = directory / _REGISTRY_FILE
-    deadline = time.monotonic() + _ROW_WAIT_SECS
-    attempt = 0
-    while True:
-        attempt += 1
-        try:
-            with _registry_lock(directory / _LOCK_FILE, _LOCK_TIMEOUT_SECS) as acquired:
-                if not acquired:
-                    return False
-                data = _load_rows(path)
-                row = next(
-                    (item for item in _iter_rows(data) if str(item.get("instance_id", "")) == target_id),
-                    None,
-                )
-                if row is None:
-                    if time.monotonic() < deadline:
-                        continue
-                    return False
-                metadata = row.get("metadata")
-                if not isinstance(metadata, dict):
-                    metadata = {}
-                    row["metadata"] = metadata
-                changed = False
-                for key, value in update.items():
-                    key = str(key)
-                    value = str(value)
-                    if value:
-                        if metadata.get(key) != value:
-                            metadata[key] = value
-                            changed = True
-                    elif key in metadata:
-                        del metadata[key]
-                        changed = True
-                if changed:
-                    _atomic_write(path, data)
-                return True
-        except (OSError, ValueError, TypeError) as exc:
-            logger.debug("native MCP registry reconcile failed: %s", exc)
-            return False
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(_RETRY_DELAY_SECS)
+    result = _attempt(directory, path, str(instance_id), update)
+    if result == "retry":
+        _retry_worker.submit(directory, path, str(instance_id), update)
+        return False
+    return result == "ok"

@@ -104,3 +104,44 @@ def test_first_registration_and_stopped_url_deletion(embedded_registry):
             break
     assert fields["native_mcp_bridge"] == "stopped"
     assert "native_mcp_bridge_url" not in fields
+
+
+def test_stopped_url_deletion_survives_registry_lock_contention(embedded_registry, tmp_path):
+    """A transient peer lock must not strand the stale bridge URL."""
+    import os
+
+    if os.name != "nt":
+        import fcntl
+
+        lock = (tmp_path / "services.lock").open("a+b")
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        import msvcrt
+
+        lock = (tmp_path / "services.lock").open("a+b")
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+
+    server, reporter, state, read = embedded_registry
+    try:
+        state["bridge"] = "stopped"
+        # The first write attempt times out against the held lock; a bounded
+        # background retry must apply the deletion once the lock is freed.
+        reporter.snapshot(refresh=True)
+    finally:
+        if os.name == "nt":
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
+
+    deadline = time.monotonic() + 12.0
+    fields = {}
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        fields = _native_fields(read())
+        if fields.get("native_mcp_bridge") == "stopped" and "native_mcp_bridge_url" not in fields:
+            break
+    assert fields["native_mcp_bridge"] == "stopped"
+    assert "native_mcp_bridge_url" not in fields
