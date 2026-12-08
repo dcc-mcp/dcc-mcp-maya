@@ -60,21 +60,41 @@ def test_generated_serve_script_disables_gateway(tmp_path):
     fake_mayapy.touch()
 
     # Let the host probe pass, then stop before any real server/CLI call by
-    # making the registry poll time out immediately.
+    # making the registry poll time out immediately. Replace the clock on the
+    # verification module itself — patching time.monotonic() globally lets any
+    # other caller consume the first value and turn the deadline into 145,
+    # hanging the poll loop. The first call seeds the deadline (0 + 45); every
+    # later call returns a value past it so the loop exits deterministically,
+    # regardless of how many times platform code consults the clock.
+    class _FakeClock:
+        calls = 0
+
+        def monotonic(self) -> float:
+            self.calls += 1
+            return 0.0 if self.calls == 1 else 100.0
+
+        def sleep(self, _seconds: float) -> None:
+            pass
+
+    clock = _FakeClock()
     with patch.object(gate, "find_mayapy", return_value=fake_mayapy), patch.object(
         gate.subprocess, "run"
-    ) as run, patch.object(gate.subprocess, "Popen") as popen, patch.object(
-        gate.time, "monotonic", side_effect=[0.0, 100.0]
-    ):
+    ) as run, patch.object(gate.subprocess, "Popen") as popen, patch.object(gate, "time", clock):
         run.return_value.returncode = 0
         run.return_value.stdout = "2025 13 3.11.0"
         popen.return_value.poll.return_value = None
-        gate.verify_version(
+        record = gate.verify_version(
             "2025",
             cli_exe="dccmcp",
             pythonpath=tmp_path,
             work_root=work_root,
         )
+
+    # The poll must exit through the timeout branch, not by finding a registry
+    # entry or seeing the server process die.
+    assert clock.calls >= 2
+    assert record["stage"] == "host_startup_only"
+    assert "Timed out waiting for isolated Maya FileRegistry entry" in record["error"]
 
     serve_text = (work_root / "maya_2025" / "serve.py").read_text(encoding="utf-8")
     # Core 0.22.2 only registers in FileRegistry with a positive gateway port.

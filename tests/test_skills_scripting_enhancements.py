@@ -20,6 +20,7 @@ E2E coverage that requires ``mayapy`` lives in
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import types
@@ -159,10 +160,174 @@ class TestExecutePythonBareExec:
         out = mod.execute_python(code="{'a': 1, 'b': [2, 3]}", result_type="JSON")
         assert out.get("success") is True
         ctx = out.get("context") or {}
-        # ``output`` is str(captured_value); the value itself is a dict
-        # round-tripped through json.dumps + json.loads.
-        assert "a" in ctx.get("output", "")
-        assert "1" in ctx.get("output", "")
+        # ``output`` is a parseable JSON document, not a Python repr.
+        assert json.loads(ctx.get("output", "")) == {"a": 1, "b": [2, 3]}
+        assert ctx.get("result") == {"a": 1, "b": [2, 3]}
+
+    def test_result_type_json_uses_json_literals_for_scalars(self):
+        """GH-637: JSON must emit `true`/`false`/`null`, not Python `True`/`None`."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(
+            code="{'a': '中文', 'b': [1, 2], 'ok': True, 'none': None}",
+            result_type="JSON",
+        )
+        assert out.get("success") is True
+        ctx = out.get("context") or {}
+        assert json.loads(ctx["output"]) == {"a": "中文", "b": [1, 2], "ok": True, "none": None}
+        assert "True" not in ctx["output"]
+        assert "None" not in ctx["output"]
+
+    def test_result_type_value_container_keeps_python_repr(self):
+        """VALUE keeps the historic Python repr output for containers (compat)."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="{'x': 1, 'y': [2, 3]}", result_type="VALUE")
+        assert out.get("success") is True
+        ctx = out.get("context") or {}
+        assert ctx["output"] == "{'x': 1, 'y': [2, 3]}"
+        assert ctx.get("result") == {"x": 1, "y": [2, 3]}
+
+    def test_result_type_value_list_keeps_python_repr(self):
+        """VALUE list output stays a Python repr, not JSON."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="[True, None]", result_type="VALUE")
+        assert out.get("context", {}).get("output") == "[True, None]"
+
+    def test_result_type_value_scalar_keeps_str_form(self):
+        """Historic scalar output (e.g. '3') is preserved for VALUE."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="1 + 2", result_type="VALUE")
+        assert out.get("context", {}).get("output") == "3"
+
+    def test_result_type_json_top_level_null_is_parseable(self):
+        """Top-level JSON null must be `null`, not an empty string."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="None", result_type="JSON")
+        assert out.get("success") is True
+        ctx = out.get("context") or {}
+        assert ctx["output"] == "null"
+        assert json.loads(ctx["output"]) is None
+        assert ctx.get("result") is None
+
+    def test_result_type_json_non_serializable_returns_structured_error(self):
+        """A non-JSON-serialisable value is a failure, not a silent repr."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="{(1, 2): True}", result_type="JSON")
+        assert out.get("success") is False
+        assert "serializ" in (out.get("message") or "").lower()
+
+    def test_result_type_json_rejects_non_finite_numbers(self):
+        """NaN / Infinity break strict JSON clients — top-level and nested."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        for source in ("float('nan')", "float('inf')", "[float('inf')]", "{'k': float('nan')}"):
+            out = mod.execute_python(code=source, result_type="JSON")
+            assert out.get("success") is False, source
+            assert out.get("error") == "non_serializable_result", source
+
+    def test_success_envelope_keeps_error_null_field(self):
+        """Historic envelope shape includes `error: null` on success."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="1", result_type="JSON")
+        assert out.get("success") is True
+        assert "error" in out and out["error"] is None
+
+    def test_result_is_snapshotted_against_later_mutation(self):
+        """Later jobs mutating a shared list must not change a prior response."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        for mode in ("JSON", "VALUE"):
+            initial = mod.execute_python(code="snapshot_list = [1]\nsnapshot_list", result_type=mode)
+            assert initial.get("success") is True
+            mod.execute_python(code="snapshot_list.append(2)", result_type="NONE")
+            ctx = initial.get("context") or {}
+            assert ctx["output"] == "[1]", mode
+            assert ctx.get("result") == [1], mode
+
+    def test_result_serialized_only_once(self):
+        """One json.dumps per result: output text is reused for context.result."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        for mode in ("JSON", "VALUE"):
+            calls: List[Any] = []
+            original = json.dumps
+
+            def record(value: Any, *args: Any, **kwargs: Any) -> str:
+                if value == {"probe_once": [12345]}:
+                    calls.append(kwargs)
+                return original(value, *args, **kwargs)
+
+            with patch.object(json, "dumps", record):
+                out = mod.execute_python(code="{'probe_once': [12345]}", result_type=mode)
+            assert out.get("success") is True
+            assert len(calls) == 1, (mode, calls)
+
+    def test_value_container_subclass_with_lock_attribute(self):
+        """VALUE must not deepcopy arbitrary instance state on a list subclass."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        code = "import threading\nclass LockedList(list):\n    pass\nx = LockedList([1]); x.lock = threading.Lock()\nx"
+        out = mod.execute_python(code=code, result_type="VALUE")
+        assert out.get("success") is True
+        ctx = out.get("context") or {}
+        assert ctx["output"] == "[1]"
+        assert ctx.get("result") == [1]
+
+    def test_queued_result_frozen_before_later_mutation(self):
+        """Two queued calls: a later mutation must not change the first response."""
+        import threading as _threading
+
+        from dcc_mcp_maya import _main_thread_queue
+
+        _main_thread_queue.reset_for_tests()
+        mod = load_skill_script("maya-scripting", "execute_python")
+        queue = _main_thread_queue.MayaMainThreadQueue()
+        first_dequeued = _threading.Event()
+        second_done = _threading.Event()
+        outcomes: List[Any] = []
+        submit = queue.submit
+
+        def gated_submit(fn: Any) -> Any:
+            future = submit(fn)
+            if not first_dequeued.is_set():
+                original_result = future.result
+
+                def result(timeout: Any = None) -> Any:
+                    envelope = original_result(timeout=10)
+                    first_dequeued.set()
+                    assert second_done.wait(10)
+                    return envelope
+
+                future.result = result  # type: ignore[method-assign]
+            return future
+
+        def call_first() -> None:
+            outcomes.append(mod.execute_python(code="items = [1]\nitems", result_type="JSON"))
+
+        try:
+            with patch.object(_main_thread_queue, "get_queue", return_value=queue), patch.object(
+                queue, "submit", side_effect=gated_submit
+            ), patch.object(queue, "_run_on_main", side_effect=lambda fn: fn()), patch.object(
+                mod, "_running_on_main_thread", return_value=False
+            ), patch.object(mod, "_should_marshal_to_maya_main_thread", return_value=True):
+                caller = _threading.Thread(target=call_first, daemon=True)
+                caller.start()
+                try:
+                    assert first_dequeued.wait(10)
+                    assert mod.execute_python(code="items.append(2)", result_type="NONE")["success"]
+                finally:
+                    second_done.set()
+                    caller.join(10)
+            assert len(outcomes) == 1 and outcomes[0]["success"], outcomes
+            ctx = outcomes[0]["context"]
+            assert ctx["output"] == "[1]"
+            assert ctx.get("result") == [1]
+        finally:
+            queue.shutdown()
+            _main_thread_queue.reset_for_tests()
+
+    def test_result_type_repr_keeps_python_repr(self):
+        """REPR intentionally stays a Python repr (non-JSON)."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="{'ok': True, 'none': None}", result_type="REPR")
+        assert out.get("success") is True
+        ctx = out.get("context") or {}
+        assert ctx.get("output") == "{'ok': True, 'none': None}"
 
     def test_result_type_repr_uses_repr(self):
         mod = load_skill_script("maya-scripting", "execute_python")
@@ -857,8 +1022,9 @@ def test_execute_python_injects_node_summary_helpers(monkeypatch):
         )
 
     assert result["success"] is True
-    assert "'object_name': 'execCube'" in result["context"]["output"]
-    assert "'long_name': '|execCube'" in result["context"]["output"]
+    parsed = json.loads(result["context"]["output"])
+    assert parsed["object_name"] == "execCube"
+    assert parsed["long_name"] == "|execCube"
 
 
 # ---------------------------------------------------------------------------
