@@ -51,6 +51,7 @@ from dcc_mcp_maya import (
     _version_probe,
 )
 from dcc_mcp_maya.__version__ import __version__
+from dcc_mcp_maya._identity import normalize_instance_id
 from dcc_mcp_maya._pyexec import auto_correct as _auto_correct_pyexec
 from dcc_mcp_maya._version_check import run_version_self_check
 from dcc_mcp_maya.capability_manifest import (
@@ -1243,6 +1244,23 @@ def start_server(
         )
         _server_instance = _instance_holder[0]
         return handle
+
+
+def get_current_instance_id() -> Optional[str]:
+    """Snapshot this process's running singleton UUID without starting or waiting.
+
+    A busy lifecycle lock, missing/stopped server or invalid identity yields
+    ``None``. This is a routing hint, not proof of registration or a grant.
+    """
+    if not _server_lock.acquire(False):
+        return None
+    try:
+        server = _instance_holder[0]
+        if server is None or not server.is_running:
+            return None
+        return normalize_instance_id(getattr(server, "instance_id", None))
+    finally:
+        _server_lock.release()
 
 
 def stop_server() -> None:
