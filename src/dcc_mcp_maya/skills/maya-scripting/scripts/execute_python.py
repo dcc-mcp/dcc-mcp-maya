@@ -50,7 +50,10 @@ Public interface (kept stable)
     ``NONE`` (default, discards) / ``VALUE`` / ``JSON`` / ``REPR``.
     Selecting anything other than ``NONE`` requires the source to end
     with a standalone expression statement — otherwise an error envelope
-    surfaces.
+    surfaces. ``JSON`` renders ``output`` as a parseable JSON document
+    (and exposes the object under ``context.result``); ``VALUE`` does the
+    same for JSON-serialisable containers. Scalars and ``REPR`` keep the
+    historical ``str()`` form.
 
 ``capture_output``
     ``True`` (default) redirects ``sys.stdout`` / ``sys.stderr`` into the
@@ -217,6 +220,25 @@ def _coerce_result(value: Any, result_type: str) -> Any:
         return value
     except (TypeError, ValueError):
         return repr(value)
+
+
+def _format_output(result: Any, result_type: str) -> str:
+    """Render the captured value as the ``output`` string of the success envelope.
+
+    ``JSON`` always emits a parseable JSON document so clients can call
+    ``json.loads(output)`` directly. ``VALUE`` does the same for JSON
+    containers (dict/list) while keeping the historic ``str()`` form for
+    scalars, which existing callers rely on. ``REPR`` and ``NONE`` are
+    unchanged.
+    """
+    if result is None:
+        return ""
+    if result_type == "JSON" or (result_type == "VALUE" and isinstance(result, (dict, list))):
+        try:
+            return json.dumps(result, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return str(result)
+    return str(result)
 
 
 def _execute_bare(
@@ -565,10 +587,12 @@ def execute_python(**params: Any):
             error_type=err_info.get("type", "RuntimeError"),
         )
 
+    result = envelope["result"]
     return skill_success(
         "Python executed successfully",
         prompt="Python script finished. Check 'output' for any return value.",
-        output=str(envelope["result"]) if envelope["result"] is not None else "",
+        output=_format_output(result, result_type),
+        result=result if result is not None else "",
         stdout=envelope["stdout"],
         stderr=envelope["stderr"],
     )

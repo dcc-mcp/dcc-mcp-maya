@@ -20,6 +20,7 @@ E2E coverage that requires ``mayapy`` lives in
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import types
@@ -159,10 +160,45 @@ class TestExecutePythonBareExec:
         out = mod.execute_python(code="{'a': 1, 'b': [2, 3]}", result_type="JSON")
         assert out.get("success") is True
         ctx = out.get("context") or {}
-        # ``output`` is str(captured_value); the value itself is a dict
-        # round-tripped through json.dumps + json.loads.
-        assert "a" in ctx.get("output", "")
-        assert "1" in ctx.get("output", "")
+        # ``output`` is a parseable JSON document, not a Python repr.
+        assert json.loads(ctx.get("output", "")) == {"a": 1, "b": [2, 3]}
+        assert ctx.get("result") == {"a": 1, "b": [2, 3]}
+
+    def test_result_type_json_uses_json_literals_for_scalars(self):
+        """GH-637: JSON must emit `true`/`false`/`null`, not Python `True`/`None`."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(
+            code="{'a': '中文', 'b': [1, 2], 'ok': True, 'none': None}",
+            result_type="JSON",
+        )
+        assert out.get("success") is True
+        ctx = out.get("context") or {}
+        assert json.loads(ctx["output"]) == {"a": "中文", "b": [1, 2], "ok": True, "none": None}
+        assert "True" not in ctx["output"]
+        assert "None" not in ctx["output"]
+
+    def test_result_type_value_container_is_json_parseable(self):
+        """GH-637: VALUE with a JSON-serialisable container also emits JSON text."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="{'x': 1, 'y': [2, 3]}", result_type="VALUE")
+        assert out.get("success") is True
+        ctx = out.get("context") or {}
+        assert json.loads(ctx["output"]) == {"x": 1, "y": [2, 3]}
+        assert ctx.get("result") == {"x": 1, "y": [2, 3]}
+
+    def test_result_type_value_scalar_keeps_str_form(self):
+        """Historic scalar output (e.g. '3') is preserved for VALUE."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="1 + 2", result_type="VALUE")
+        assert out.get("context", {}).get("output") == "3"
+
+    def test_result_type_repr_keeps_python_repr(self):
+        """REPR intentionally stays a Python repr (non-JSON)."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="{'ok': True, 'none': None}", result_type="REPR")
+        assert out.get("success") is True
+        ctx = out.get("context") or {}
+        assert ctx.get("output") == "{'ok': True, 'none': None}"
 
     def test_result_type_repr_uses_repr(self):
         mod = load_skill_script("maya-scripting", "execute_python")
@@ -857,8 +893,9 @@ def test_execute_python_injects_node_summary_helpers(monkeypatch):
         )
 
     assert result["success"] is True
-    assert "'object_name': 'execCube'" in result["context"]["output"]
-    assert "'long_name': '|execCube'" in result["context"]["output"]
+    parsed = json.loads(result["context"]["output"])
+    assert parsed["object_name"] == "execCube"
+    assert parsed["long_name"] == "|execCube"
 
 
 # ---------------------------------------------------------------------------

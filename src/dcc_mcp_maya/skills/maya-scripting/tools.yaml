@@ -52,7 +52,7 @@ tools:
         - JSON
         - REPR
         default: NONE
-        description: How to capture the last expression's value. NONE discards.
+        description: "How to capture the last expression's value. NONE discards. JSON emits a parseable JSON document in `output` (and the object in `context.result`); VALUE does the same for containers. REPR uses Python repr."
       capture_output:
         type: boolean
         default: true
