@@ -67,7 +67,6 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import copy
 import io
 import json
 import os
@@ -205,56 +204,40 @@ class _NonSerializableResult(Exception):
     """Internal signal: the captured value cannot be represented as strict JSON."""
 
 
-def _snapshot_result(value: Any) -> Any:
-    """Detach the captured value from the shared execution namespace.
+def _freeze_result(value: Any, result_type: str) -> Tuple[str, Any]:
+    """Freeze ``(output, context.result)`` at the execution boundary.
 
-    The persistent namespace survives across calls, so returning a live
-    list/dict means a later queued job can mutate it before the response is
-    serialised (``output`` already ``[1]`` but ``context.result`` becomes
-    ``[1, 2]``). Deep-copy JSON-safe data at the execution boundary so both
-    fields describe the same instant.
-    """
-    try:
-        json.dumps(value)  # historic VALUE check — non-finite floats stay valid here
-    except (TypeError, ValueError):
-        return repr(value)
-    return copy.deepcopy(value)
-
-
-def _coerce_result(value: Any, result_type: str) -> Any:
-    """Apply the requested representation to a captured value.
-
-    ``NONE`` discards; ``REPR`` returns ``repr(value)``. ``VALUE`` keeps its
-    historic behaviour: a JSON-safe snapshot (Python repr fallback for
-    non-serialisable values). ``JSON`` keeps the raw value; strict-JSON
-    validation happens once in :func:`_format_output`, which is the sole
-    serialisation point for the whole envelope.
+    A queued job hands its result back before the response is serialised, so
+    a later call can otherwise mutate a live container and corrupt the first
+    response (``output="[1]"`` beside ``context.result=[1, 2]``). Both fields
+    are captured here, inside the callback, from one serialisation. A JSON
+    round-trip copies only *serialisable content*, leaving arbitrary instance
+    state (e.g. a ``threading.Lock`` attribute on a list subclass) untouched —
+    unlike ``copy.deepcopy``, this preserves VALUE compatibility.
     """
     if result_type == "NONE":
-        return ""
+        return "", ""
     if result_type == "REPR":
-        return repr(value)
+        text = repr(value)
+        return text, text
     if result_type == "JSON":
-        return value
-    return _snapshot_result(value)
-
-
-def _format_output(result: Any, result_type: str) -> str:
-    """Serialise the captured value into the legacy ``output`` string.
-
-    This is the only ``json.dumps`` call for a successful result: the
-    structured ``context.result`` reuses the same text via ``json.loads``,
-    avoiding a second encode. ``JSON`` emits a strict JSON document
-    (top-level ``null`` included); non-finite numbers are rejected because
-    strict JSON clients cannot parse ``NaN`` / ``Infinity``. ``VALUE`` keeps
-    the historic ``str()`` form, ``REPR`` uses ``repr``, and ``NONE`` is empty.
-    """
-    if result_type == "JSON":
+        # Strict: NaN / Infinity are rejected here, inside the boundary, so a
+        # bad value never escapes into a queued response. One dumps total;
+        # the structured result is derived from that same text.
         try:
-            return json.dumps(result, ensure_ascii=False, allow_nan=False)
+            text = json.dumps(value, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise _NonSerializableResult(str(exc)) from exc
-    return str(result) if result is not None else ""
+        return text, json.loads(text)
+    # VALUE: keep the historic ``str()`` output of the original object (e.g.
+    # tuples still render as ``(1, 2)``). Copy only JSON content for the
+    # structured result; non-serialisable values fall back to repr as before.
+    try:
+        snapshot = json.loads(json.dumps(value))
+    except (TypeError, ValueError, RecursionError):
+        text = repr(value)
+        return text, text
+    return (str(value) if value is not None else ""), snapshot
 
 
 def _execute_bare(
@@ -379,6 +362,7 @@ def _execute_bare_inplace(
 
     error: Optional[Dict[str, str]] = None
     result: Any = None
+    output: str = ""
 
     maya_capture = MayaOutputCapture()
 
@@ -411,7 +395,14 @@ def _execute_bare_inplace(
                         "traceback": "",
                     }
                 else:
-                    result = _coerce_result(value, result_type)
+                    try:
+                        output, result = _freeze_result(value, result_type)
+                    except _NonSerializableResult as exc:
+                        error = {
+                            "type": "ScriptExecutionSerializationError",
+                            "message": "Script result is not JSON serializable: {0}".format(exc),
+                            "traceback": "",
+                        }
 
     # Merge MayaOutputCapture results with the stdio redirects so
     # cmds.warning() / cmds.displayInfo() messages are visible to MCP
@@ -424,6 +415,7 @@ def _execute_bare_inplace(
     return {
         "success": error is None,
         "result": result,
+        "output": output,
         "error": error,
         "stdout": merged_stdout,
         "stderr": merged_stderr,
@@ -582,6 +574,13 @@ def execute_python(**params: Any):
 
     if not envelope["success"]:
         err_info = envelope["error"] or {}
+        if str(err_info.get("type", "")).endswith("ScriptExecutionSerializationError"):
+            return skill_error(
+                err_info.get("message", "Script result is not JSON serializable"),
+                "non_serializable_result",
+                stdout=envelope["stdout"],
+                stderr=envelope["stderr"],
+            )
         if str(err_info.get("type", "")).endswith("MayaFilePromptBlockedError"):
             return skill_error(
                 "cmds.file prompt blocked",
@@ -603,24 +602,14 @@ def execute_python(**params: Any):
             error_type=err_info.get("type", "RuntimeError"),
         )
 
-    result = envelope["result"]
-    # Serialise once: the legacy ``output`` text is the single source of truth
-    # for both the string field and the structured ``context.result`` value.
-    try:
-        output = _format_output(result, result_type)
-    except _NonSerializableResult as exc:
-        return skill_error(
-            "Script result is not JSON serializable: {0}".format(exc),
-            "non_serializable_result",
-            stdout=envelope["stdout"],
-            stderr=envelope["stderr"],
-        )
-    structured_result = json.loads(output) if result_type == "JSON" else result
+    # Both fields were frozen at the execution boundary (inside the queued
+    # callback), so a later queued job cannot mutate them before this
+    # response is built. No further serialisation happens here.
     return skill_success(
         "Python executed successfully",
         prompt="Python script finished. Check 'output' for any return value.",
-        output=output,
-        result=structured_result,
+        output=envelope["output"],
+        result=envelope["result"],
         stdout=envelope["stdout"],
         stderr=envelope["stderr"],
     )
