@@ -975,6 +975,13 @@ def _maybe_spawn_sidecar() -> bool:
         "succeeded",
         sidecar_pid=getattr(_sidecar_handle.proc, "pid", None),
     )
+    # Only this plug-in's exact Popen/launch contract can answer a panel request.
+    try:
+        from dcc_mcp_maya.sidecar._binding import _plugin_binding  # noqa: PLC0415
+    except ImportError:
+        pass  # Older adapter packages can still run the plug-in.
+    else:
+        _plugin_binding.attach(_sidecar_handle)
     _attach_sidecar_metadata_sink(_sidecar_handle)
     _print_sidecar_info(_sidecar_handle)
     _probe_gateway_health_deferred(_sidecar_handle)
@@ -1275,6 +1282,13 @@ def _stop_sidecar_if_running() -> None:
     """
     global _sidecar_handle
 
+    if _sidecar_handle is not None:
+        try:
+            from dcc_mcp_maya.sidecar._binding import _plugin_binding  # noqa: PLC0415
+        except ImportError:
+            pass  # An old adapter cannot have published a binding.
+        else:
+            _plugin_binding.detach(_sidecar_handle)
     _close_sidecar_metadata_sink()
     if _sidecar_handle is None:
         return

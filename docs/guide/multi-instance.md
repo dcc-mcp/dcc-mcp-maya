@@ -26,6 +26,27 @@ another Maya. Treat `None` as unbound; never select the first or currently
 focused Maya. An ID is not authorization or proof of readiness: verify
 registration and the grant before dispatching a tool.
 
+### Confirm the plug-in's separate sidecar
+
+For an interactive Maya panel, `dcc_mcp_maya.request_current_sidecar_instance_id(on_result)`
+requests **one** off-thread registry check for the plug-in's own launch. Call
+from the Maya main thread, show **unbound** immediately, and handle `False` as
+not scheduled (no owner, wrong thread, or another request in flight). A `True`
+return is **not** confirmation. On a later UI tick `on_result(uuid_or_none)`
+receives a point-in-time sample. Keep this UI callback short; do not wait for
+network or other threads from it. It receives `None` if the Core verifier is
+unavailable, the registration does not match, the child exits, or delivery
+is delayed beyond two seconds. Unload/replacement or a closing Maya event
+loop can drop the callback entirely; the panel must also ignore late results
+after it closes or starts another interaction.
+
+The launch UUID is only a request until Core verifies the exact row against
+the plug-in's child process and host. Nothing is cached, discovered by PID,
+or inferred from the gateway health banner. Do not keep this UUID as a grant,
+retarget another Maya, or use a prior result when verification is unavailable.
+Actual routing, registration freshness and per-request authorization remain the
+caller's and Gateway's responsibility. Headless clients do not need this API.
+
 ## Invariants
 
 1. **Every Maya instance must advertise a distinct `dcc_pid`** so the
