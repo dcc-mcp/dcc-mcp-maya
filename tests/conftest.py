@@ -10,6 +10,7 @@ Provides:
 - ``gateway_client`` — GatewayTestClient for multi-instance testing
 - ``temp_registry_dir`` — temp directory for FileRegistry
 - ``maya_instance_manager`` — MayaInstanceManager for launching instances
+- ``isolated_dcc_state_dirs`` — session-wide autouse isolation of DCC state/DB dirs
 """
 
 # Import future modules
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 # Import built-in modules
 import importlib.util
+import os
 import sys
 import time
 from pathlib import Path
@@ -24,6 +26,76 @@ from typing import Any, Dict, Optional, Tuple
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+# Env vars that otherwise resolve to machine-global user directories (and can
+# therefore collide with a running gateway/buddy process or another server in
+# the same pytest process). Every one is redirected to a session temp tree by
+# ``isolated_dcc_state_dirs`` below. Keep this list in sync with that fixture.
+ISOLATED_STATE_ENV_KEYS = (
+    "DCC_MCP_LOG_DIR",
+    "DCC_MCP_REGISTRY_DIR",
+    "DCC_MCP_CHECKPOINT_DIR",
+    "DCC_MCP_ETC_DIR",
+    "DCC_MCP_GATEWAY_ADMIN_DB",
+    "DCC_MCP_MAYA_JOB_STORAGE",
+    "DCC_MCP_JOB_STORAGE_PATH",
+    "DCC_MCP_DISABLE_JOB_PERSISTENCE",
+)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_dcc_state_dirs(tmp_path_factory):
+    """Keep every machine-global DCC-MCP state/database path inside pytest's temp tree.
+
+    A ``MayaMcpServer`` built without an explicit ``job_storage_path`` otherwise
+    resolves to ``<user data dir>/dcc-mcp-maya/jobs.db`` (adapter default) or
+    ``<user log dir>/dcc-mcp-maya-<pid>-jobs.db`` (core default). The native
+    backend takes an *exclusive* OS-level lease on that file, so a running
+    gateway/buddy — or a second in-process server started while a module-scoped
+    fixture still holds its server — makes startup fail with
+    ``RuntimeError: job persistence unavailable (ownership); refusing to start
+    with in-memory history``. On a busy developer machine that surfaces as
+    dozens of unrelated test failures.
+
+    Redirecting the state/log/registry/checkpoint/config directories to a
+    session temp tree removes the shared-global-path hazard, and setting
+    ``DCC_MCP_DISABLE_JOB_PERSISTENCE=1`` drops the exclusive lease altogether
+    (the same hermetic contract CI declares in ``ci.yml``). Tests that must
+    exercise path resolution itself override these vars locally with
+    ``monkeypatch``; the session values are restored on teardown.
+
+    Yields a mapping of env var name -> value applied for the session.
+    """
+    root = tmp_path_factory.mktemp("dcc-mcp-state")
+    log_dir = root / "log"
+    registry_dir = root / "registry"
+    checkpoint_dir = root / "checkpoints"
+    etc_dir = root / "etc"
+    for path in (log_dir, registry_dir, checkpoint_dir, etc_dir):
+        path.mkdir(parents=True, exist_ok=True)
+    job_db = root / "dcc-mcp-maya-jobs.db"
+
+    overrides = {
+        "DCC_MCP_LOG_DIR": str(log_dir),
+        "DCC_MCP_REGISTRY_DIR": str(registry_dir),
+        "DCC_MCP_CHECKPOINT_DIR": str(checkpoint_dir),
+        "DCC_MCP_ETC_DIR": str(etc_dir),
+        "DCC_MCP_GATEWAY_ADMIN_DB": str(root / "gateway_admin.db"),
+        "DCC_MCP_MAYA_JOB_STORAGE": str(job_db),
+        "DCC_MCP_JOB_STORAGE_PATH": str(job_db),
+        "DCC_MCP_DISABLE_JOB_PERSISTENCE": "1",
+    }
+    originals = {key: os.environ.get(key) for key in overrides}
+    for key, value in overrides.items():
+        os.environ[key] = value
+    try:
+        yield dict(overrides)
+    finally:
+        for key, value in originals.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 @pytest.fixture
