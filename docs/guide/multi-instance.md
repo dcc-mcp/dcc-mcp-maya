@@ -11,6 +11,15 @@ For cross-machine HA deployments, see
 [`dcc-mcp-core` production deployment guide](https://github.com/dcc-mcp/dcc-mcp-core)
 (core #330) — this page intentionally covers only the single-workstation case.
 
+## Identify the calling Maya session without starting a server
+
+Inside Maya, `dcc_mcp_maya.get_current_instance_id()` returns this process's
+module-level MCP server UUID, or `None` if its identity is unavailable. The
+lookup does not start a service, wait for startup, or search other processes.
+Treat `None` as unbound; never select the first or currently focused Maya.
+This snapshot is not authorization or proof of readiness: a client must still
+confirm the registered instance and its grant before dispatching a tool.
+
 ## Invariants
 
 1. **Every Maya instance must advertise a distinct `dcc_pid`** so the

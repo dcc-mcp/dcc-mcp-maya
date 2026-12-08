@@ -10,6 +10,13 @@ Maya 等等。本文说明 `dcc-mcp-maya` 在同一台机器跑 N 个 Maya 进�
 [`dcc-mcp-core` 生产部署指南](https://github.com/dcc-mcp/dcc-mcp-core)
 (core #330)。本文只覆盖单机场景。
 
+## 在 Maya 内只读查询当前实例
+
+`dcc_mcp_maya.get_current_instance_id()` 返回本进程模块级 MCP 服务的 UUID；
+身份不可用时返回 `None`。查询不会启动服务、等待启动完成或搜索其他进程。
+遇到 `None` 应显示未绑定，不能改用第一个或当前焦点所在的 Maya 实例。
+该值不是授权凭据，也不能证明实例就绪；执行工具前仍应验证实例注册与授权。
+
 ## 不变量
 
 1. **每个 Maya 实例必须声明一个独立的 `dcc_pid`**，这样 `diagnostics__*`

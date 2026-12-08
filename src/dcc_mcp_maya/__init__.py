@@ -183,6 +183,7 @@ from dcc_mcp_maya.server import (
     MayaMcpServer,
     MayaServerOptions,
     configure_bootstrap,
+    get_current_instance_id,
     start_server,
     stop_server,
 )
@@ -206,6 +207,7 @@ __all__ = [
     "MayaServerOptions",
     "BootstrapConfigurationError",
     "configure_bootstrap",
+    "get_current_instance_id",
     "start_server",
     "stop_server",
     "serve_headless",
