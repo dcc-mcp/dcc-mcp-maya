@@ -177,20 +177,43 @@ class TestExecutePythonBareExec:
         assert "True" not in ctx["output"]
         assert "None" not in ctx["output"]
 
-    def test_result_type_value_container_is_json_parseable(self):
-        """GH-637: VALUE with a JSON-serialisable container also emits JSON text."""
+    def test_result_type_value_container_keeps_python_repr(self):
+        """VALUE keeps the historic Python repr output for containers (compat)."""
         mod = load_skill_script("maya-scripting", "execute_python")
         out = mod.execute_python(code="{'x': 1, 'y': [2, 3]}", result_type="VALUE")
         assert out.get("success") is True
         ctx = out.get("context") or {}
-        assert json.loads(ctx["output"]) == {"x": 1, "y": [2, 3]}
+        assert ctx["output"] == "{'x': 1, 'y': [2, 3]}"
         assert ctx.get("result") == {"x": 1, "y": [2, 3]}
+
+    def test_result_type_value_list_keeps_python_repr(self):
+        """VALUE list output stays a Python repr, not JSON."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="[True, None]", result_type="VALUE")
+        assert out.get("context", {}).get("output") == "[True, None]"
 
     def test_result_type_value_scalar_keeps_str_form(self):
         """Historic scalar output (e.g. '3') is preserved for VALUE."""
         mod = load_skill_script("maya-scripting", "execute_python")
         out = mod.execute_python(code="1 + 2", result_type="VALUE")
         assert out.get("context", {}).get("output") == "3"
+
+    def test_result_type_json_top_level_null_is_parseable(self):
+        """Top-level JSON null must be `null`, not an empty string."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="None", result_type="JSON")
+        assert out.get("success") is True
+        ctx = out.get("context") or {}
+        assert ctx["output"] == "null"
+        assert json.loads(ctx["output"]) is None
+        assert ctx.get("result") is None
+
+    def test_result_type_json_non_serializable_returns_structured_error(self):
+        """A non-JSON-serialisable value is a failure, not a silent repr."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="{(1, 2): True}", result_type="JSON")
+        assert out.get("success") is False
+        assert "serializ" in (out.get("message") or "").lower()
 
     def test_result_type_repr_keeps_python_repr(self):
         """REPR intentionally stays a Python repr (non-JSON)."""

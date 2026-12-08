@@ -51,9 +51,10 @@ Public interface (kept stable)
     Selecting anything other than ``NONE`` requires the source to end
     with a standalone expression statement — otherwise an error envelope
     surfaces. ``JSON`` renders ``output`` as a parseable JSON document
-    (and exposes the object under ``context.result``); ``VALUE`` does the
-    same for JSON-serialisable containers. Scalars and ``REPR`` keep the
-    historical ``str()`` form.
+    (including top-level ``null``) and exposes the value under
+    ``context.result``; a non-JSON-serialisable value is a structured
+    error. ``VALUE`` keeps the historical ``str()`` output. ``REPR`` uses
+    ``repr()``.
 
 ``capture_output``
     ``True`` (default) redirects ``sys.stdout`` / ``sys.stderr`` into the
@@ -72,7 +73,8 @@ import threading
 import traceback
 from typing import Any, Dict, Optional, Tuple
 
-from dcc_mcp_core.skill import skill_entry, skill_error, skill_exception, skill_success
+from dcc_mcp_core import ScriptExecutionResult
+from dcc_mcp_core.skill import skill_entry, skill_error, skill_exception
 
 from dcc_mcp_maya._cmds_file_guard import MayaFilePromptBlockedError, guard_cmds_file
 
@@ -201,20 +203,20 @@ def _exec_and_capture_last_expression(code: str, filename: str, namespace: Dict[
 def _coerce_result(value: Any, result_type: str) -> Any:
     """Apply the requested representation to a captured value.
 
-    ``NONE`` returns ``None`` (discard). ``VALUE`` passes through if the
-    object is JSON-serialisable, else falls back to ``repr`` so the
-    envelope is always JSON-safe. ``JSON`` round-trips through ``json``.
-    ``REPR`` returns ``repr(value)``.
+    ``NONE`` discards the value; ``REPR`` returns ``repr(value)``. ``VALUE``
+    passes through if the object is JSON-serialisable, else falls back to
+    ``repr`` so the envelope stays JSON-safe (historic behaviour). ``JSON``
+    passes the raw value through unchanged: Core's public
+    ``ScriptExecutionResult.from_value`` validates serialisability and
+    surfaces a structured error, so no silent ``default=str`` conversion
+    or ``dumps``/``loads`` round-trip happens here.
     """
     if result_type == "NONE":
-        return None
+        return ""
     if result_type == "REPR":
         return repr(value)
     if result_type == "JSON":
-        try:
-            return json.loads(json.dumps(value, default=str))
-        except (TypeError, ValueError):
-            return repr(value)
+        return value
     try:
         json.dumps(value)
         return value
@@ -223,22 +225,16 @@ def _coerce_result(value: Any, result_type: str) -> Any:
 
 
 def _format_output(result: Any, result_type: str) -> str:
-    """Render the captured value as the ``output`` string of the success envelope.
+    """Render the legacy ``output`` string of the success envelope.
 
-    ``JSON`` always emits a parseable JSON document so clients can call
-    ``json.loads(output)`` directly. ``VALUE`` does the same for JSON
-    containers (dict/list) while keeping the historic ``str()`` form for
-    scalars, which existing callers rely on. ``REPR`` and ``NONE`` are
-    unchanged.
+    Only ``JSON`` changes the format: it emits a parseable JSON document so
+    clients can call ``json.loads(output)`` directly, including top-level
+    ``null``. ``VALUE`` keeps the historic ``str()`` form (Python repr for
+    containers), and ``REPR`` / ``NONE`` are unchanged.
     """
-    if result is None:
-        return ""
-    if result_type == "JSON" or (result_type == "VALUE" and isinstance(result, (dict, list))):
-        try:
-            return json.dumps(result, ensure_ascii=False)
-        except (TypeError, ValueError):
-            return str(result)
-    return str(result)
+    if result_type == "JSON":
+        return json.dumps(result, ensure_ascii=False)
+    return str(result) if result is not None else ""
 
 
 def _execute_bare(
@@ -588,14 +584,19 @@ def execute_python(**params: Any):
         )
 
     result = envelope["result"]
-    return skill_success(
-        "Python executed successfully",
-        prompt="Python script finished. Check 'output' for any return value.",
-        output=_format_output(result, result_type),
-        result=result if result is not None else "",
+    # Core owns the canonical envelope (context.result / stdout / stderr and
+    # the structured non-serializable-result error). Maya only owns the legacy
+    # ``output`` string, whose format depends on ``result_type``.
+    core_envelope = ScriptExecutionResult.from_value(
+        result,
+        message="Python executed successfully",
         stdout=envelope["stdout"],
         stderr=envelope["stderr"],
     )
+    if core_envelope["success"]:
+        core_envelope["context"]["output"] = _format_output(result, result_type)
+        core_envelope["prompt"] = "Python script finished. Check 'output' for any return value."
+    return core_envelope
 
 
 @skill_entry
