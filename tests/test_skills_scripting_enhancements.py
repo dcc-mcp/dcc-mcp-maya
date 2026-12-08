@@ -215,6 +215,49 @@ class TestExecutePythonBareExec:
         assert out.get("success") is False
         assert "serializ" in (out.get("message") or "").lower()
 
+    def test_result_type_json_rejects_non_finite_numbers(self):
+        """NaN / Infinity break strict JSON clients — top-level and nested."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        for source in ("float('nan')", "float('inf')", "[float('inf')]", "{'k': float('nan')}"):
+            out = mod.execute_python(code=source, result_type="JSON")
+            assert out.get("success") is False, source
+            assert out.get("error") == "non_serializable_result", source
+
+    def test_success_envelope_keeps_error_null_field(self):
+        """Historic envelope shape includes `error: null` on success."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        out = mod.execute_python(code="1", result_type="JSON")
+        assert out.get("success") is True
+        assert "error" in out and out["error"] is None
+
+    def test_result_is_snapshotted_against_later_mutation(self):
+        """Later jobs mutating a shared list must not change a prior response."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        for mode in ("JSON", "VALUE"):
+            initial = mod.execute_python(code="snapshot_list = [1]\nsnapshot_list", result_type=mode)
+            assert initial.get("success") is True
+            mod.execute_python(code="snapshot_list.append(2)", result_type="NONE")
+            ctx = initial.get("context") or {}
+            assert ctx["output"] == "[1]", mode
+            assert ctx.get("result") == [1], mode
+
+    def test_result_serialized_only_once(self):
+        """One json.dumps per result: output text is reused for context.result."""
+        mod = load_skill_script("maya-scripting", "execute_python")
+        for mode in ("JSON", "VALUE"):
+            calls: List[Any] = []
+            original = json.dumps
+
+            def record(value: Any, *args: Any, **kwargs: Any) -> str:
+                if value == {"probe_once": [12345]}:
+                    calls.append(kwargs)
+                return original(value, *args, **kwargs)
+
+            with patch.object(json, "dumps", record):
+                out = mod.execute_python(code="{'probe_once': [12345]}", result_type=mode)
+            assert out.get("success") is True
+            assert len(calls) == 1, (mode, calls)
+
     def test_result_type_repr_keeps_python_repr(self):
         """REPR intentionally stays a Python repr (non-JSON)."""
         mod = load_skill_script("maya-scripting", "execute_python")

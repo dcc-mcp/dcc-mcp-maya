@@ -52,7 +52,7 @@ tools:
         - JSON
         - REPR
         default: NONE
-        description: "How to capture the last expression's value. NONE discards. JSON emits a parseable JSON document in `output` (including top-level null) and the value in `context.result`; non-serialisable values return a structured error. VALUE keeps the Python repr `output`; REPR uses repr()."
+        description: "How to capture the last expression's value. NONE discards. JSON emits a strict JSON document in `output` (including top-level null) and the value in `context.result`; non-serialisable values (including NaN/Infinity) return a structured error. VALUE keeps the Python repr `output`; REPR uses repr()."
       capture_output:
         type: boolean
         default: true
