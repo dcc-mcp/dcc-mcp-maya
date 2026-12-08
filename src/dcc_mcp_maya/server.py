@@ -51,7 +51,6 @@ from dcc_mcp_maya import (
     _version_probe,
 )
 from dcc_mcp_maya.__version__ import __version__
-from dcc_mcp_maya._identity import normalize_instance_id
 from dcc_mcp_maya._pyexec import auto_correct as _auto_correct_pyexec
 from dcc_mcp_maya._version_check import run_version_self_check
 from dcc_mcp_maya.capability_manifest import (
@@ -64,6 +63,11 @@ from dcc_mcp_maya.context_snapshot import (
     collect_gateway_metadata,
 )
 from dcc_mcp_maya.host import MayaCallableDispatcher
+
+try:
+    from dcc_mcp_core.factory import snapshot_instance_id as _snapshot_instance_id
+except ImportError:  # Supported older Core releases do not expose this API.
+    _snapshot_instance_id = None
 
 if TYPE_CHECKING:
     from dcc_mcp_core.server import UiControlRuntimeOptions
@@ -1221,7 +1225,9 @@ def start_server(
             _server_instance = server
             return handle
 
-        # The shared factory acquires the same reentrant construction lock.
+        # The factory calls start() even on an existing running owner. Keep
+        # reentrant reads unbound until that invocation has also returned.
+        _server_instance = None
         handle = create_dcc_server(
             instance_holder=_instance_holder,
             lock=_server_lock,
@@ -1249,25 +1255,23 @@ def start_server(
 def get_current_instance_id() -> Optional[str]:
     """Snapshot this process's running singleton UUID without starting or waiting.
 
-    A busy lifecycle lock, missing/stopped server or invalid identity yields
-    ``None``. This is a routing hint, not proof of registration or a grant.
+    Returns ``None`` if the installed Core lacks the snapshot API or the local
+    identity is unavailable. This is a routing hint, not proof of a grant.
     """
-    if not _server_lock.acquire(False):
+    if _snapshot_instance_id is None:
         return None
-    try:
-        server = _instance_holder[0]
-        if server is None or not server.is_running:
-            return None
-        return normalize_instance_id(getattr(server, "instance_id", None))
-    finally:
-        _server_lock.release()
+    # The holder can be populated before start() completes. A callback on
+    # the lifecycle thread can re-enter the RLock, so use the published alias.
+    return _snapshot_instance_id(lambda: _server_instance, lock=_server_lock)
 
 
 def stop_server() -> None:
     """Stop the module-level singleton Maya MCP server."""
     global _server_instance
     with _server_lock:
+        # Withdraw before stop() can call back on this same thread, even if
+        # teardown fails. The holder remains available for a cleanup retry.
+        _server_instance = None
         if _instance_holder[0] is not None:
             _instance_holder[0].stop()
             _instance_holder[0] = None
-    _server_instance = None
