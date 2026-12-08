@@ -83,6 +83,84 @@ def test_user_setup_uses_maya_lowest_priority_queue(monkeypatch, tmp_path) -> No
     assert kwargs == {"lowestPriority": True}
 
 
+def _stub_batch_cmds(*, batch=True):
+    """``maya.cmds`` stub that reports the host's batch/GUI mode."""
+    cmds_module, scheduled, warnings = _stub_cmds()
+    cmds_module.about = lambda **kwargs: bool(batch) if kwargs.get("batch") else False
+    return cmds_module, scheduled, warnings
+
+
+def test_batch_mode_skips_plugin_autoload(monkeypatch, tmp_path) -> None:
+    """A default ``mayabatch`` startup must not load the plug-in (issue #641).
+
+    The plug-in cannot drive a GUI host dispatcher in a background session;
+    auto-loading it there either raises the Core thread-safety error or
+    publishes a stray MCP instance, and leaves a ``plugin_verify`` failure
+    record in every farm job's log.
+    """
+    error_dir = _isolate_error_dir(monkeypatch, tmp_path)
+    cmds_module, scheduled, warnings = _stub_batch_cmds(batch=True)
+    module = _exec_user_setup(monkeypatch, cmds_module)
+
+    assert scheduled == []
+    assert warnings == []
+    assert _failures(error_dir) == []
+    assert module._batch_autoload_skipped() is True
+
+
+def test_batch_mode_can_opt_in_to_autoload(monkeypatch, tmp_path) -> None:
+    """An operator who really wants MCP in batch can opt in explicitly."""
+    error_dir = _isolate_error_dir(monkeypatch, tmp_path)
+    monkeypatch.setenv("DCC_MCP_MAYA_AUTOLOAD_IN_BATCH", "1")
+    cmds_module, scheduled, warnings = _stub_batch_cmds(batch=True)
+    module = _exec_user_setup(monkeypatch, cmds_module)
+
+    assert len(scheduled) == 1
+    assert scheduled[0][0] is module._load_dcc_mcp_maya
+    assert warnings == []
+    assert _failures(error_dir) == []
+    assert module._batch_autoload_skipped() is False
+
+
+def test_gui_mode_still_autoloads(monkeypatch, tmp_path) -> None:
+    """The interactive GUI path must be unchanged by the batch guard."""
+    error_dir = _isolate_error_dir(monkeypatch, tmp_path)
+    cmds_module, scheduled, warnings = _stub_batch_cmds(batch=False)
+    module = _exec_user_setup(monkeypatch, cmds_module)
+
+    assert len(scheduled) == 1
+    assert scheduled[0][0] is module._load_dcc_mcp_maya
+    assert warnings == []
+    assert _failures(error_dir) == []
+    assert module._batch_autoload_skipped() is False
+
+
+def test_batch_mode_still_sets_up_module_paths(monkeypatch, tmp_path) -> None:
+    """Skipping the plug-in must not hide the module from batch scripts.
+
+    Make the path setup fail so its invocation is observable as an
+    ``environment`` failure record; if the batch branch skipped it, no
+    record would be written at all.
+    """
+    error_dir = _isolate_error_dir(monkeypatch, tmp_path)
+    cmds_module, scheduled, warnings = _stub_batch_cmds(batch=True)
+    _exec_user_setup(monkeypatch, cmds_module)  # installs the ``maya`` stub
+    source = USER_SETUP_PATH.read_text(encoding="utf-8")
+    patched = source.replace(
+        "def _setup_module_paths() -> None:",
+        "def _setup_module_paths() -> None:\n    raise RuntimeError('path setup ran')",
+        1,
+    )
+    assert patched != source
+    spec = importlib.util.spec_from_loader("_batch_path_probe", loader=None)
+    probe = importlib.util.module_from_spec(spec)
+    exec(compile(patched, str(USER_SETUP_PATH), "exec"), probe.__dict__)
+
+    assert [record["stage"] for record in _failures(error_dir)] == ["environment"]
+    assert scheduled == []
+    assert warnings and "environment" in warnings[0]
+
+
 def test_user_setup_schedules_via_cmds_not_maya_utils(monkeypatch, tmp_path) -> None:
     """Scheduling must use ``cmds.evalDeferred``, never ``maya.utils.executeDeferred``.
 
