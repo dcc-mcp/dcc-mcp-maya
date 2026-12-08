@@ -60,11 +60,20 @@ def test_generated_serve_script_disables_gateway(tmp_path):
     fake_mayapy.touch()
 
     # Let the host probe pass, then stop before any real server/CLI call by
-    # making the registry poll time out immediately.
+    # making the registry poll time out immediately. Return a fixed sequence
+    # that never exhausts: the poll loop may call monotonic() a different
+    # number of times across platforms (observed on macOS Python 3.12), so a
+    # two-element side_effect would raise StopIteration instead of timing out.
+    clock = {"calls": 0}
+
+    def fake_monotonic() -> float:
+        clock["calls"] += 1
+        return 0.0 if clock["calls"] == 1 else 100.0
+
     with patch.object(gate, "find_mayapy", return_value=fake_mayapy), patch.object(
         gate.subprocess, "run"
     ) as run, patch.object(gate.subprocess, "Popen") as popen, patch.object(
-        gate.time, "monotonic", side_effect=[0.0, 100.0]
+        gate.time, "monotonic", side_effect=fake_monotonic
     ):
         run.return_value.returncode = 0
         run.return_value.stdout = "2025 13 3.11.0"
