@@ -821,6 +821,46 @@ def test_packaged_usersetup_delegates_to_captured_bounded_bootstrap():
     assert "lowestPriority=True" in source
 
 
+def test_managed_user_setup_block_skips_batch_autoload(monkeypatch, tmp_path):
+    """The managed block auto-loads the plug-in in GUI mode only (issue #641).
+
+    A batch Maya that sources the installer-managed ``userSetup.py`` must not
+    call ``bootstrap_user_setup()``: the plug-in cannot drive a GUI host
+    dispatcher there. The explicit opt-in keeps batch MCP available.
+    """
+    from types import ModuleType
+
+    from dcc_mcp_maya import install
+
+    source = install._managed_user_setup_block(str(tmp_path))
+
+    def run(*, batch, opt_in=None, maya_available=True):
+        calls = []
+        maya_cmds = ModuleType("maya.cmds")
+        maya_cmds.about = lambda **kwargs: bool(batch) if kwargs.get("batch") else False
+        if not maya_available:
+            maya_cmds.about = lambda **kwargs: (_ for _ in ()).throw(ImportError("no maya"))
+        bootstrap_module = ModuleType("dcc_mcp_maya.install")
+        bootstrap_module.bootstrap_user_setup = lambda: calls.append(True)
+        package = ModuleType("dcc_mcp_maya")
+        package.__path__ = []
+        package.install = bootstrap_module
+        monkeypatch.setitem(sys.modules, "maya", ModuleType("maya"))
+        monkeypatch.setitem(sys.modules, "maya.cmds", maya_cmds)
+        monkeypatch.setitem(sys.modules, "dcc_mcp_maya", package)
+        monkeypatch.setitem(sys.modules, "dcc_mcp_maya.install", bootstrap_module)
+        if opt_in is None:
+            monkeypatch.delenv("DCC_MCP_MAYA_AUTOLOAD_IN_BATCH", raising=False)
+        else:
+            monkeypatch.setenv("DCC_MCP_MAYA_AUTOLOAD_IN_BATCH", opt_in)
+        exec(compile(source, "managed-userSetup", "exec"), {})
+        return calls
+
+    assert run(batch=True) == []
+    assert run(batch=True, opt_in="1") == [True]
+    assert run(batch=False) == [True]
+
+
 def test_module_zip_payload_is_bounded_receipted_and_installed(tmp_path, monkeypatch, capsys):
     from dcc_mcp_maya import install
 

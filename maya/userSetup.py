@@ -16,6 +16,13 @@ logger = logging.getLogger(__name__)
 
 BOOTSTRAP_ERROR_DIR_ENV = "DCC_MCP_MAYA_BOOTSTRAP_ERROR_DIR"
 SKIP_AUTOLOAD_ENV = "DCC_MCP_MAYA_SKIP_AUTOLOAD"
+#: Opt in to auto-loading the MCP plug-in inside batch / background Maya.
+#: By default those sessions must not start a GUI-facing MCP server: the
+#: plug-in cannot drive a Qt host dispatcher there, and a farm job would
+#: otherwise publish a stray MCP instance into the shared registry. Use the
+#: owning-thread entry point (`mayapy -m dcc_mcp_maya`) when batch MCP is
+#: actually wanted.
+BATCH_AUTOLOAD_ENV = "DCC_MCP_MAYA_AUTOLOAD_IN_BATCH"
 
 
 #: DCC identifier stamped onto every record. Keep in sync with
@@ -117,9 +124,33 @@ WATCHDOG_WORST_CASE_SECS = WATCHDOG_GRACE_SECS * (WATCHDOG_MAX_ATTEMPTS + 1)
 _RUN_MARKER = {"marker": None, "watchdog_armed": False}
 
 
+def _env_truthy(name: str) -> bool:
+    """Parse a boolean environment switch consistently with the plug-in."""
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _batch_autoload_skipped() -> bool:
+    """True for a batch / background session that has not opted in to MCP.
+
+    The plug-in cannot drive a GUI host dispatcher in ``mayabatch`` / ``maya
+    -batch``, so auto-loading it there either fails (older Core) or publishes
+    a stray MCP instance (newer Core). Either way every farm job gets a
+    spurious bootstrap failure record it cannot act on.
+    """
+    cmds = _maya_cmds()
+    if cmds is None:
+        return False
+    try:
+        is_batch = bool(cmds.about(batch=True))
+    except Exception:
+        # If Maya cannot answer, keep the historical (GUI) behaviour.
+        return False
+    return is_batch and not _env_truthy(BATCH_AUTOLOAD_ENV)
+
+
 def _autoload_disabled() -> bool:
-    """Return True when a foreground CLI session owns server startup."""
-    return os.environ.get(SKIP_AUTOLOAD_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+    """Return True when no plug-in auto-load should be scheduled."""
+    return _env_truthy(SKIP_AUTOLOAD_ENV) or _batch_autoload_skipped()
 
 
 def _bootstrap_watch() -> Optional[ModuleType]:
@@ -648,7 +679,15 @@ def _arm_autoload_watchdog() -> None:
 
 
 _report_prior_bootstrap_hang()
-if not _autoload_disabled():
+if _batch_autoload_skipped():
+    # Keep the installed module importable to batch scripts (the original
+    # purpose of the batch-capable path setup), but do not start a GUI-facing
+    # MCP server in a session that cannot drive its host dispatcher.
+    try:
+        _setup_module_paths()
+    except Exception as exc:
+        _report_failure("environment", exc)
+elif not _autoload_disabled():
     if _maya_cmds() is not None:
         # Only arm a marker when a load can actually be attempted: outside a Maya
         # session nothing would ever retire it. Written before the first schedule

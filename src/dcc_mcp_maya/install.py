@@ -88,6 +88,11 @@ LIFECYCLE_COMMANDS = ("install", "status", "verify", "uninstall", "upgrade")
 DEFAULT_RECEIPT_PATH = Path.home() / ".dcc-mcp" / "receipts" / "maya.json"
 USER_SETUP_BEGIN = "# >>> dcc-mcp-maya Install SOP v1 >>>"
 USER_SETUP_END = "# <<< dcc-mcp-maya Install SOP v1 <<<"
+#: Opt-in switch for auto-loading the MCP plug-in inside batch / background
+#: Maya. Mirrors ``maya/userSetup.py`` so both deployment paths skip farm jobs
+#: by default; the owning-thread ``mayapy -m dcc_mcp_maya`` entry point remains
+#: the supported way to serve MCP in a batch process.
+BATCH_AUTOLOAD_ENV = "DCC_MCP_MAYA_AUTOLOAD_IN_BATCH"
 MAX_MODULE_ZIP_FILES = 20000
 MAX_MODULE_ZIP_BYTES = 512 * 1024 * 1024
 CORE_PROVENANCE_PATH = "core-provenance.json"
@@ -914,8 +919,13 @@ def _managed_user_setup_block(bootstrap_error_dir):
             "    _dcc_mcp_maya_os.environ.setdefault(",
             "        'DCC_MCP_MAYA_BOOTSTRAP_ERROR_DIR', %s," % json.dumps(str(bootstrap_error_dir)),
             "    )",
-            "    from dcc_mcp_maya.install import bootstrap_user_setup as _dcc_mcp_maya_bootstrap",
-            "    _dcc_mcp_maya_bootstrap()",
+            "    import maya.cmds as _dcc_mcp_maya_cmds",
+            "    _dcc_mcp_maya_batch = bool(_dcc_mcp_maya_cmds.about(batch=True))",
+            "    _dcc_mcp_maya_opt_in = _dcc_mcp_maya_os.environ.get(%s, '').strip().lower()"
+            % json.dumps(BATCH_AUTOLOAD_ENV),
+            "    if not _dcc_mcp_maya_batch or _dcc_mcp_maya_opt_in in ('1', 'true', 'yes', 'on'):",
+            "        from dcc_mcp_maya.install import bootstrap_user_setup as _dcc_mcp_maya_bootstrap",
+            "        _dcc_mcp_maya_bootstrap()",
             "except Exception:",
             "    import logging as _dcc_mcp_maya_logging",
             "    _dcc_mcp_maya_logging.getLogger('dcc_mcp_maya.install').exception('Maya MCP bootstrap failed')",
