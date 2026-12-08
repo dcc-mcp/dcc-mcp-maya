@@ -250,9 +250,8 @@ def start_sidecar(
             Tests use a known port to drive deterministic assertions.
         registry_dir: passed through to ``--registry-dir``. Defaults to
             the binary's own platform-specific location.
-        instance_id: stable UUID forwarded to ``--instance-id`` so the
-            sidecar row can be correlated with the in-process Maya
-            server and shutdown sentinel.
+        instance_id: UUID to request with ``--instance-id``. When absent,
+            request a fresh UUID for this launch only. It is not confirmation.
         display_name: human-readable label written to the FileRegistry
             row (``--display-name``). Useful when multiple Maya sessions
             share a host and an agent needs to disambiguate.
@@ -338,11 +337,9 @@ def start_sidecar(
         from dcc_mcp_core.deployment import confirm_sidecar_registration  # noqa: PLC0415
     except ImportError:
         confirm_sidecar_registration = None
-    normalized_instance_id = normalize_instance_id(instance_id)
+    normalized_instance_id = str(uuid4()) if instance_id is None else normalize_instance_id(instance_id)
     if instance_id not in (None, "") and normalized_instance_id is None:
         logger.debug("Ignoring invalid sidecar instance_id %r; expected UUID", instance_id)
-    if confirm_sidecar_registration is not None and instance_id is None:
-        normalized_instance_id = str(uuid4())
 
     launch_kwargs = {
         "dcc_type": dcc_name,
@@ -366,7 +363,12 @@ def start_sidecar(
         launch_kwargs["app_version"] = str(app_version)
     if metadata_file is not None and sidecar_supports_metadata_file(binary):
         launch_kwargs["metadata_file"] = str(metadata_file)
-    launch_contract = _build_sidecar_command_compat(build_sidecar_command, launch_kwargs)
+    try:
+        launch_contract = _build_sidecar_command_compat(build_sidecar_command, launch_kwargs)
+    except TypeError as exc:
+        # In particular, do not drop the requested ID for an older builder.
+        _stop_qt_server(stop_qt_server_fn)
+        raise SidecarSpawnError("sidecar launch contract rejected its options: {0}".format(exc)) from exc
     if not launch_contract.get("success"):
         _stop_qt_server(stop_qt_server_fn)
         reason = launch_contract.get("reason") or "invalid_sidecar_launch"
@@ -374,6 +376,16 @@ def start_sidecar(
         raise SidecarSpawnError("failed to build sidecar launch command ({0}): {1}".format(reason, message))
 
     cmd = list(launch_contract["command"])
+    if normalized_instance_id is not None:
+        selector = launch_contract.get("readiness_selector") or {}
+        flags = [i for i, arg in enumerate(cmd) if arg == "--instance-id" or arg.startswith("--instance-id=")]
+        if (
+            selector.get("instance_id") != normalized_instance_id
+            or len(flags) != 1
+            or cmd[flags[0] : flags[0] + 2] != ["--instance-id", normalized_instance_id]
+        ):
+            _stop_qt_server(stop_qt_server_fn)
+            raise SidecarSpawnError("sidecar launch contract did not retain the exact requested --instance-id")
     passed_metadata_file = _passed_metadata_file(cmd, metadata_file)
     spawn_env.update(dict(launch_contract.get("environment", {}).get("set", {})))
     spawn_env[ENV_GATEWAY_REMOTE_HOST] = gateway_remote_host

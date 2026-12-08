@@ -381,6 +381,20 @@ class TestSidecarUsesCoreRegistryDefaults:
         sink.close.assert_called_once_with()
         assert plugin_module._sidecar_metadata_sink is None
 
+    def test_binding_tracks_only_the_spawned_child_and_withdraws_before_stop(self, plugin_module, monkeypatch):
+        from dcc_mcp_maya.sidecar import _binding
+
+        order = []
+        binding = _binding._SidecarBinding()
+        monkeypatch.setattr(_binding, "_plugin_binding", binding)
+        sidecar_pkg = self._arm_plugin(plugin_module, monkeypatch)
+        plugin_module._maybe_spawn_sidecar()
+        child = plugin_module._sidecar_handle
+        assert binding._handle is child
+        sidecar_pkg.stop_sidecar.side_effect = lambda handle: order.append((handle, binding._handle))
+        plugin_module._stop_sidecar_if_running()
+        assert order == [(child, None)]
+
     def test_sidecar_default_disables_in_process_gateway_port(self, plugin_module, monkeypatch):
         """Gateway election must run in the sidecar binary by default."""
         monkeypatch.delenv("DCC_MCP_MAYA_SIDECAR", raising=False)
