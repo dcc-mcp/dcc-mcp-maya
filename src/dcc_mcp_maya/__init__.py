@@ -198,6 +198,7 @@ from dcc_mcp_maya.sidecar import (
     start_sidecar,
     stop_sidecar,
 )
+from dcc_mcp_maya.sidecar._binding import request_current_sidecar_instance_id
 
 __all__ = [
     "__version__",
@@ -208,6 +209,7 @@ __all__ = [
     "BootstrapConfigurationError",
     "configure_bootstrap",
     "get_current_instance_id",
+    "request_current_sidecar_instance_id",
     "start_server",
     "stop_server",
     "serve_headless",
