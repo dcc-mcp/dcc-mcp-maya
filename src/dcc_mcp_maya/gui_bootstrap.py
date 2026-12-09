@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -87,6 +89,7 @@ def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Opt
         return None
 
     observations = []
+    routes: Dict[str, str] = {}
     for entry in _iter_registry_entries(payload):
         metadata = entry.get("metadata") or {}
         if not isinstance(metadata, dict):
@@ -116,6 +119,8 @@ def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Opt
                 routable=routable,
             )
         )
+        if routable:
+            routes[str(instance_id)] = str(mcp_url)
     if not observations:
         return None
 
@@ -131,14 +136,50 @@ def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Opt
         }
     if decision.action not in (ATTACH, NEW_SCENE):
         return None
-    # This is a routing hint, not proof that a scene operation was executed.
     return {
         "reused": True,
         "reuse_action": decision.action,
         "instance_id": decision.instance_id,
         "maya_pid": decision.pid,
+        "mcp_url": routes.get(decision.instance_id or ""),
         "bootstrap_log": os.fspath(log_path),
     }
+
+
+def _call_tool(mcp_url: str, tool_name: str, timeout_secs: float = 30.0) -> Dict[str, Any]:
+    """Invoke one MCP tool on an existing instance via its existing endpoint.
+
+    This uses the standard JSON-RPC ``tools/call`` wire method already used by
+    the CLI and the sidecar readiness probes; it introduces no new protocol.
+    """
+    url = str(mcp_url or "").strip()
+    if not url:
+        return {"ok": False, "error": "no mcp_url for selected instance"}
+    payload = {
+        "jsonrpc": "2.0",
+        "id": "gui-bootstrap-" + uuid.uuid4().hex,
+        "method": "tools/call",
+        "params": {"name": tool_name, "arguments": {}},
+    }
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=max(0.1, float(timeout_secs))) as response:
+            body = response.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return {"ok": False, "error": "{}: {}".format(type(exc).__name__, exc)}
+    try:
+        parsed = json.loads(body)
+    except json.JSONDecodeError:
+        return {"ok": False, "error": "invalid JSON-RPC response"}
+    result = parsed.get("result") if isinstance(parsed, dict) else None
+    if isinstance(result, dict) and (result.get("isError") is True or result.get("success") is False):
+        return {"ok": False, "error": str(result.get("message") or result.get("error") or "tool failed")}
+    return {"ok": True, "result": result}
 
 
 def launch_maya_gui(
@@ -164,9 +205,16 @@ def launch_maya_gui(
         else Path(tempfile.gettempdir()) / "dcc-mcp-maya" / "gui-bootstrap-{}.jsonl".format(uuid.uuid4().hex)
     )
     resolved_registry_base = _registry_directory(registry_base)
-    reusable = _reusable_instance_result(resolved_registry_base, resolved_log_path)
-    if reusable is not None:
-        return reusable
+    # An explicit trusted bootstrap module must run in a fresh process; reusing
+    # an existing instance would silently skip that configured entry point.
+    if bootstrap_module is None:
+        reusable = _reusable_instance_result(resolved_registry_base, resolved_log_path)
+        if reusable is not None:
+            if reusable.get("reuse_action") == "new_scene":
+                call = _call_tool(reusable.get("mcp_url") or "", "new_scene")
+                reusable["scene_result"] = call
+                reusable["ready"] = bool(call.get("ok"))
+            return reusable
     env = os.environ.copy()
     env[ENV_GUI_BOOTSTRAP_LOG] = os.fspath(resolved_log_path)
     env["DCC_MCP_REGISTRY_DIR"] = os.fspath(resolved_registry_base)

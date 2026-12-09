@@ -368,6 +368,14 @@ def test_existing_routable_maya_is_reused_without_spawning_a_host(tmp_path, monk
     )
     popen = MagicMock()
     monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+    dispatched = {}
+
+    def fake_call_tool(url, tool_name, timeout_secs=30.0):
+        dispatched["url"] = url
+        dispatched["tool"] = tool_name
+        return {"ok": True, "result": {}}
+
+    monkeypatch.setattr(gui_bootstrap, "_call_tool", fake_call_tool)
 
     result = launch_maya_gui(
         maya_executable=maya_executable,
@@ -380,8 +388,10 @@ def test_existing_routable_maya_is_reused_without_spawning_a_host(tmp_path, monk
     assert result["reuse_action"] == "new_scene"
     assert result["maya_pid"] == 4125
     assert result["instance_id"] == "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-    # A routing hint must not claim the scene operation was executed here.
-    assert "ready" not in result
+    assert result["ready"] is True
+    # The new_scene operation must actually be dispatched to the chosen instance.
+    assert dispatched == {"url": "http://127.0.0.1:18080/mcp", "tool": "new_scene"}
+    assert result["scene_result"]["ok"] is True
     popen.assert_not_called()
 
 
@@ -498,6 +508,79 @@ def test_ambiguous_candidates_are_blocked_not_spawned(tmp_path, monkeypatch) -> 
 
     assert result.get("reuse_action") == "blocked"
     popen.assert_not_called()
+
+
+def test_explicit_bootstrap_module_skips_reuse_and_spawns_fresh_host(tmp_path, monkeypatch) -> None:
+    """Review finding: a trusted bootstrap module must run in a new process."""
+    _install_fake_reuse_rule(monkeypatch, "new_scene")
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    registry_base = tmp_path / "registry"
+    registry_base.mkdir()
+    (registry_base / "services.json").write_text(
+        json.dumps(
+            [
+                {
+                    "instance_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                    "dcc_type": "maya",
+                    "port": 18080,
+                    "metadata": {
+                        "mcp_url": "http://127.0.0.1:18080/mcp",
+                        "dispatch_status": "ready",
+                    },
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    popen = MagicMock(return_value=SimpleNamespace(pid=4125))
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+    monkeypatch.setattr(gui_bootstrap, "probe_gui_readiness", lambda **_kw: {"ready": True})
+    monkeypatch.setattr(gui_bootstrap, "_call_tool", MagicMock())
+
+    result = launch_maya_gui(
+        maya_executable=maya_executable,
+        log_path=log_path,
+        registry_base=registry_base,
+        timeout_secs=0.1,
+        bootstrap_module="studio.maya_owner",
+    )
+
+    assert result["ready"] is True
+    assert result.get("reused") is None
+    popen.assert_called_once()
+
+
+def test_call_tool_posts_standard_mcp_tools_call(tmp_path, monkeypatch) -> None:
+    """The dispatcher uses the existing JSON-RPC tools/call wire method."""
+    captured = {}
+
+    class FakeResponse:
+        status = 200
+
+        def read(self):
+            return json.dumps({"jsonrpc": "2.0", "id": "x", "result": {"content": []}}).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        return FakeResponse()
+
+    monkeypatch.setattr(gui_bootstrap.urllib.request, "urlopen", fake_urlopen)
+
+    result = gui_bootstrap._call_tool("http://127.0.0.1:18080/mcp", "new_scene")
+
+    assert result["ok"] is True
+    assert captured["url"] == "http://127.0.0.1:18080/mcp"
+    assert captured["payload"]["method"] == "tools/call"
+    assert captured["payload"]["params"]["name"] == "new_scene"
 
 
 def test_cli_prints_one_json_diagnosis_and_uses_stable_not_ready_exit(monkeypatch, capsys) -> None:
