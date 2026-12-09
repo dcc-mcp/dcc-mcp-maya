@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from types import ModuleType, SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -560,7 +561,8 @@ def test_call_tool_posts_standard_mcp_tools_call(tmp_path, monkeypatch) -> None:
         status = 200
 
         def read(self):
-            return json.dumps({"jsonrpc": "2.0", "id": "x", "result": {"content": []}}).encode()
+            payload = dict(captured["payload"])
+            return json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": {"content": []}}).encode()
 
         def __enter__(self):
             return self
@@ -571,6 +573,7 @@ def test_call_tool_posts_standard_mcp_tools_call(tmp_path, monkeypatch) -> None:
     def fake_urlopen(request, timeout):
         captured["url"] = request.full_url
         captured["payload"] = json.loads(request.data.decode("utf-8"))
+        captured["accept"] = request.headers.get("Accept")
         return FakeResponse()
 
     monkeypatch.setattr(gui_bootstrap.urllib.request, "urlopen", fake_urlopen)
@@ -581,6 +584,93 @@ def test_call_tool_posts_standard_mcp_tools_call(tmp_path, monkeypatch) -> None:
     assert captured["url"] == "http://127.0.0.1:18080/mcp"
     assert captured["payload"]["method"] == "tools/call"
     assert captured["payload"]["params"]["name"] == "new_scene"
+    assert "text/event-stream" in captured["accept"]
+
+
+def _respond_with(body: str):
+    class FakeResponse:
+        status = 200
+
+        def read(self):
+            return body.encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    return FakeResponse()
+
+
+def _respond_echoing_id(monkeypatch, field: str, value: Any) -> None:
+    """Reply with a JSON-RPC envelope whose id matches the outgoing request."""
+
+    def fake_urlopen(request, timeout):
+        rid = json.loads(request.data.decode("utf-8"))["id"]
+        return _respond_with(json.dumps({"jsonrpc": "2.0", "id": rid, field: value}))
+
+    monkeypatch.setattr(gui_bootstrap.urllib.request, "urlopen", fake_urlopen)
+
+
+def test_call_tool_rejects_json_rpc_error_and_malformed_results(monkeypatch) -> None:
+    """Review finding: JSON-RPC errors / malformed results must not be success."""
+    _respond_echoing_id(monkeypatch, "error", {"code": -32603})
+    assert gui_bootstrap._call_tool("http://127.0.0.1:18080/mcp", "new_scene")["ok"] is False
+    # A text-only failure body is not a valid tools/call object result.
+    monkeypatch.setattr(
+        gui_bootstrap.urllib.request,
+        "urlopen",
+        lambda *_a, **_k: _respond_with("boom"),
+    )
+    assert gui_bootstrap._call_tool("http://127.0.0.1:18080/mcp", "new_scene")["ok"] is False
+    # A JSON reply whose result is not an object is likewise a failure.
+    _respond_echoing_id(monkeypatch, "result", "failed")
+    assert gui_bootstrap._call_tool("http://127.0.0.1:18080/mcp", "new_scene")["ok"] is False
+
+
+def test_call_tool_accepts_sse_framed_success(monkeypatch) -> None:
+    def fake_urlopen(request, timeout):
+        rid = json.loads(request.data.decode("utf-8"))["id"]
+        return _respond_with('data: {{"jsonrpc":"2.0","id":"{}","result":{{"content":[]}}}}\n\n'.format(rid))
+
+    monkeypatch.setattr(gui_bootstrap.urllib.request, "urlopen", fake_urlopen)
+    assert gui_bootstrap._call_tool("http://127.0.0.1:18080/mcp", "new_scene")["ok"] is True
+
+
+def test_missing_dispatch_status_is_not_routable(tmp_path, monkeypatch) -> None:
+    """Review finding: missing/empty dispatch_status must not mean ready."""
+    _install_fake_reuse_rule(monkeypatch, "new_scene")
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    registry_base = tmp_path / "registry"
+    registry_base.mkdir()
+    (registry_base / "services.json").write_text(
+        json.dumps(
+            [
+                {
+                    "instance_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                    "dcc_type": "maya",
+                    "port": 18080,
+                    "metadata": {"mcp_url": "http://127.0.0.1:18080/mcp"},
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    popen = MagicMock()
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+
+    result = launch_maya_gui(
+        maya_executable=maya_executable,
+        log_path=log_path,
+        registry_base=registry_base,
+        timeout_secs=0.1,
+    )
+
+    assert result.get("reuse_action") == "blocked"
+    popen.assert_not_called()
 
 
 def test_cli_prints_one_json_diagnosis_and_uses_stable_not_ready_exit(monkeypatch, capsys) -> None:

@@ -110,7 +110,9 @@ def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Opt
         # A row without an endpoint, or one still booting, cannot be routed to.
         # Treat it as a known-but-unroutable instance, never as a launch signal
         # and never as a successful reuse.
-        routable = bool(mcp_url) and str(metadata.get("dispatch_status") or "ready") == "ready"
+        # Only an explicit "ready" dispatch status is routable; a missing or
+        # empty status must never be assumed ready.
+        routable = bool(mcp_url) and str(metadata.get("dispatch_status") or "").strip().lower() == "ready"
         observations.append(
             ObservedInstance(
                 instance_id=str(instance_id) if instance_id else "",
@@ -164,7 +166,11 @@ def _call_tool(mcp_url: str, tool_name: str, timeout_secs: float = 30.0) -> Dict
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            # MCP Streamable HTTP endpoints may reply with SSE frames.
+            "Accept": "application/json, text/event-stream",
+        },
         method="POST",
     )
     try:
@@ -172,14 +178,45 @@ def _call_tool(mcp_url: str, tool_name: str, timeout_secs: float = 30.0) -> Dict
             body = response.read().decode("utf-8", errors="replace")
     except (urllib.error.URLError, OSError, ValueError) as exc:
         return {"ok": False, "error": "{}: {}".format(type(exc).__name__, exc)}
-    try:
-        parsed = json.loads(body)
-    except json.JSONDecodeError:
+    parsed = _parse_mcp_response(body)
+    if not isinstance(parsed, dict):
         return {"ok": False, "error": "invalid JSON-RPC response"}
-    result = parsed.get("result") if isinstance(parsed, dict) else None
-    if isinstance(result, dict) and (result.get("isError") is True or result.get("success") is False):
-        return {"ok": False, "error": str(result.get("message") or result.get("error") or "tool failed")}
+    if parsed.get("error") is not None:
+        return {"ok": False, "error": "JSON-RPC error: {}".format(parsed["error"])}
+    if parsed.get("id") != payload["id"]:
+        return {"ok": False, "error": "JSON-RPC response id mismatch"}
+    result = parsed.get("result")
+    # A valid tools/call result is an object; anything else (including a
+    # text-only failure payload) is not proof the operation succeeded.
+    if not isinstance(result, dict):
+        return {"ok": False, "error": "malformed tools/call result"}
+    if result.get("isError") is True or result.get("success") is False:
+        detail = result.get("message") or result.get("error") or result.get("content")
+        return {"ok": False, "error": "tool failed: {}".format(detail)}
     return {"ok": True, "result": result}
+
+
+def _parse_mcp_response(body: str) -> Any:
+    """Parse a JSON-RPC body, including the ``data:`` frames of an SSE reply."""
+    text = str(body or "").strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    frames = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("data:"):
+            data = line[len("data:") :].strip()
+            if not data:
+                continue
+            try:
+                frames.append(json.loads(data))
+            except json.JSONDecodeError:
+                continue
+    return frames[-1] if frames else None
 
 
 def launch_maya_gui(
