@@ -58,16 +58,19 @@ def _registry_directory(registry_base: Optional[PathLike] = None) -> Path:
 
 
 def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Optional[Dict[str, Any]]:
-    """Return a reuse result when an existing routable Maya can continue a task.
+    """Decide whether an existing routable Maya can continue a task.
 
-    Uses the shared core decision rule when the installed Core exposes it.
-    Older Core releases simply get ``None`` and keep the previous launch
-    behaviour. No instance id, pid, or scene state is invented here: only live
-    registry rows are observed.
+    Returns a routing hint only; the scene operation itself is executed by
+    the caller through the selected instance. ``None`` means no reusable
+    instance was observed and a new host may be launched. A candidate that is
+    present but not routable, or ambiguous, returns a blocked result so this
+    launcher never spawns a duplicate host or claims a scene action it did not
+    perform.
     """
     try:
         from dcc_mcp_core._runtime.instance_reuse import (  # noqa: PLC0415
             ATTACH,
+            BLOCKED,
             NEW_SCENE,
             ObservedInstance,
             decide_instance_reuse,
@@ -96,22 +99,40 @@ def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Opt
         pid_value = 0
         if isinstance(pid, int) or (isinstance(pid, str) and pid.isdigit()):
             pid_value = int(pid)
+        port = entry.get("port")
+        port_value = port if isinstance(port, int) and port > 0 else 0
+        mcp_url = metadata.get("mcp_url") or (
+            "http://{}:{}/mcp".format(entry.get("host") or "127.0.0.1", port_value) if port_value else ""
+        )
+        # A row without an endpoint, or one still booting, cannot be routed to.
+        # Treat it as a known-but-unroutable instance, never as a launch signal
+        # and never as a successful reuse.
+        routable = bool(mcp_url) and str(metadata.get("dispatch_status") or "ready") == "ready"
         observations.append(
             ObservedInstance(
                 instance_id=str(instance_id) if instance_id else "",
                 dcc_type="maya",
                 pid=pid_value,
-                routable=True,
+                routable=routable,
             )
         )
     if not observations:
         return None
 
     decision = decide_instance_reuse(observations, "maya")
+    if decision.action == BLOCKED:
+        return {
+            "ready": False,
+            "reused": False,
+            "reuse_action": "blocked",
+            "reuse_reason": decision.reason,
+            "bootstrap_log": os.fspath(log_path),
+            "next_action": "wait_for_registration_or_select_instance",
+        }
     if decision.action not in (ATTACH, NEW_SCENE):
         return None
+    # This is a routing hint, not proof that a scene operation was executed.
     return {
-        "ready": True,
         "reused": True,
         "reuse_action": decision.action,
         "instance_id": decision.instance_id,
@@ -518,7 +539,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     payload = {"schema_version": 1}
     payload.update(result)
     print(json.dumps(payload, sort_keys=True))
-    return 0 if result["ready"] else 10
+    return 0 if result.get("ready", False) else 10
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised through ``main``
