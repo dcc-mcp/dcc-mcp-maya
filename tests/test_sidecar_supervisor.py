@@ -407,6 +407,9 @@ def test_start_sidecar_falls_back_when_core_helper_lacks_discovery_mcp_url(monke
 
 def test_start_sidecar_captures_stdio_to_registry_logs(monkeypatch, tmp_path):
     captured = {}
+    # This test pins the fallback when no log-dir override is present; the
+    # shared conftest isolation sets one for the session, so clear it locally.
+    monkeypatch.delenv("DCC_MCP_LOG_DIR", raising=False)
 
     def fake_popen(cmd, **kwargs):
         captured["cmd"] = list(cmd)

@@ -331,3 +331,18 @@ def test_declared_core_floor_provides_the_symbols_the_adapter_imports() -> None:
     assert declared >= Version("0.19.90"), (
         "declared Core floor %s predates dcc_mcp_core.capture_bootstrap_errors (introduced in 0.19.90)" % declared
     )
+
+
+def test_pytest_mock_plugin_is_a_declared_dev_dependency() -> None:
+    """Tests use the ``mocker`` fixture, so pytest-mock must be in the dev extra.
+
+    A fresh ``pip install -e ".[dev]"`` has to provide every plugin the suite
+    relies on. Without pytest-mock the ``mocker`` fixture is missing and those
+    tests error at setup instead of failing with a useful dependency message.
+    """
+    from packaging.requirements import Requirement
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    dev = project["optional-dependencies"]["dev"]
+    declared = [Requirement(requirement).name for requirement in dev]
+    assert "pytest-mock" in declared, "dev extra must declare pytest-mock for the mocker fixture"
