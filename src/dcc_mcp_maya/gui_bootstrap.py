@@ -57,6 +57,69 @@ def _registry_directory(registry_base: Optional[PathLike] = None) -> Path:
     return Path(registry_base if registry_base is not None else default_registry_dir()).resolve()
 
 
+def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Optional[Dict[str, Any]]:
+    """Return a reuse result when an existing routable Maya can continue a task.
+
+    Uses the shared core decision rule when the installed Core exposes it.
+    Older Core releases simply get ``None`` and keep the previous launch
+    behaviour. No instance id, pid, or scene state is invented here: only live
+    registry rows are observed.
+    """
+    try:
+        from dcc_mcp_core._runtime.instance_reuse import (  # noqa: PLC0415
+            ATTACH,
+            NEW_SCENE,
+            ObservedInstance,
+            decide_instance_reuse,
+        )
+    except ImportError:
+        return None
+
+    services_path = Path(registry_dir) / "services.json"
+    if not services_path.is_file():
+        return None
+    try:
+        payload = json.loads(services_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+
+    observations = []
+    for entry in _iter_registry_entries(payload):
+        metadata = entry.get("metadata") or {}
+        if not isinstance(metadata, dict):
+            continue
+        dcc_type = entry.get("dcc_type") or metadata.get("dcc_type")
+        if dcc_type != "maya":
+            continue
+        instance_id = entry.get("instance_id") or entry.get("id")
+        pid = entry.get("host_pid") or metadata.get("host_pid") or entry.get("pid")
+        pid_value = 0
+        if isinstance(pid, int) or (isinstance(pid, str) and pid.isdigit()):
+            pid_value = int(pid)
+        observations.append(
+            ObservedInstance(
+                instance_id=str(instance_id) if instance_id else "",
+                dcc_type="maya",
+                pid=pid_value,
+                routable=True,
+            )
+        )
+    if not observations:
+        return None
+
+    decision = decide_instance_reuse(observations, "maya")
+    if decision.action not in (ATTACH, NEW_SCENE):
+        return None
+    return {
+        "ready": True,
+        "reused": True,
+        "reuse_action": decision.action,
+        "instance_id": decision.instance_id,
+        "maya_pid": decision.pid,
+        "bootstrap_log": os.fspath(log_path),
+    }
+
+
 def launch_maya_gui(
     *,
     maya_executable: PathLike,
@@ -80,6 +143,9 @@ def launch_maya_gui(
         else Path(tempfile.gettempdir()) / "dcc-mcp-maya" / "gui-bootstrap-{}.jsonl".format(uuid.uuid4().hex)
     )
     resolved_registry_base = _registry_directory(registry_base)
+    reusable = _reusable_instance_result(resolved_registry_base, resolved_log_path)
+    if reusable is not None:
+        return reusable
     env = os.environ.copy()
     env[ENV_GUI_BOOTSTRAP_LOG] = os.fspath(resolved_log_path)
     env["DCC_MCP_REGISTRY_DIR"] = os.fspath(resolved_registry_base)

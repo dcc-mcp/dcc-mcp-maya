@@ -310,6 +310,91 @@ def test_launch_without_registry_override_targets_the_shared_user_registry(tmp_p
     assert captured["env"]["DCC_MCP_REGISTRY_DIR"] == str(shared_registry.resolve())
 
 
+def _install_fake_reuse_rule(monkeypatch, action: str) -> None:
+    """Inject a minimal stand-in for the core reuse rule module."""
+    module = ModuleType("dcc_mcp_core._runtime.instance_reuse")
+    module.ATTACH = "attach"
+    module.NEW_SCENE = "new_scene"
+
+    class ObservedInstance:
+        def __init__(self, *, instance_id, dcc_type, pid=0, routable=True, scene_dirty=False):
+            self.instance_id = instance_id
+            self.dcc_type = dcc_type
+            self.pid = pid
+            self.routable = routable
+            self.scene_dirty = scene_dirty
+
+    def decide(observations, dcc_type, **_kwargs):
+        first = observations[0] if observations else None
+        return SimpleNamespace(
+            action=action,
+            instance_id=first.instance_id if first else None,
+            pid=first.pid if first else 0,
+            reason="scene_clean",
+        )
+
+    module.ObservedInstance = ObservedInstance
+    module.decide_instance_reuse = decide
+    monkeypatch.setitem(sys.modules, "dcc_mcp_core._runtime.instance_reuse", module)
+
+
+def test_existing_routable_maya_is_reused_without_spawning_a_host(tmp_path, monkeypatch) -> None:
+    _install_fake_reuse_rule(monkeypatch, "new_scene")
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    registry_base = tmp_path / "registry"
+    registry_base.mkdir()
+    (registry_base / "services.json").write_text(
+        json.dumps([{"instance_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "dcc_type": "maya", "pid": 4125}]),
+        encoding="utf-8",
+    )
+    popen = MagicMock()
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+
+    result = launch_maya_gui(
+        maya_executable=maya_executable,
+        log_path=log_path,
+        registry_base=registry_base,
+        timeout_secs=0.1,
+    )
+
+    assert result["reused"] is True
+    assert result["ready"] is True
+    assert result["reuse_action"] == "new_scene"
+    assert result["maya_pid"] == 4125
+    assert result["instance_id"] == "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    popen.assert_not_called()
+
+
+def test_launch_still_spawns_when_rule_says_launch(tmp_path, monkeypatch) -> None:
+    _install_fake_reuse_rule(monkeypatch, "launch")
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    registry_base = tmp_path / "registry"
+    registry_base.mkdir()
+    (registry_base / "services.json").write_text(json.dumps([]), encoding="utf-8")
+    captured = {}
+
+    def fake_popen(args, *, env):
+        captured["env"] = env
+        record_bootstrap_stage(log_path, "bootstrap_complete", "succeeded")
+        return SimpleNamespace(pid=4125)
+
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", fake_popen)
+
+    result = launch_maya_gui(
+        maya_executable=maya_executable,
+        log_path=log_path,
+        registry_base=registry_base,
+        timeout_secs=0.1,
+    )
+
+    assert captured, "Popen must be called when the rule requests a launch"
+    assert result["maya_pid"] == 4125
+
+
 def test_cli_prints_one_json_diagnosis_and_uses_stable_not_ready_exit(monkeypatch, capsys) -> None:
     monkeypatch.setitem(
         main.__globals__,
