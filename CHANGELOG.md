@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.9.48](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.47...v0.9.48) (2026-12-10)
+
+
+### Bug Fixes
+
+* emit parseable JSON for execute_python JSON results ([6e7525b](https://github.com/dcc-mcp/dcc-mcp-maya/commit/6e7525b75c029f49cf972885c182ed6f5b546ccf))
+* emit parseable JSON for execute_python JSON/VALUE results ([9979d52](https://github.com/dcc-mcp/dcc-mcp-maya/commit/9979d529abf35ac79b30642dade8e06e773c74ba))
+* forward native host_dispatcher to HostExecutionBridge ([#636](https://github.com/dcc-mcp/dcc-mcp-maya/issues/636)) ([73addf1](https://github.com/dcc-mcp/dcc-mcp-maya/commit/73addf1845c908a2f958d4f9e4dd5d3746eeaf93))
+* freeze execute_python results inside the execution boundary ([037ea74](https://github.com/dcc-mcp/dcc-mcp-maya/commit/037ea748eb1d9b4ca97514609450ab8d577b61ab))
+* harden execute_python result serialization ([3cd204c](https://github.com/dcc-mcp/dcc-mcp-maya/commit/3cd204c1b228b3ddebd43ad0436809c85f1864c5))
+* honor JSON contract and Core envelope in execute_python ([24a6f61](https://github.com/dcc-mcp/dcc-mcp-maya/commit/24a6f6175185e84278a0d606d85fefae03aef8f6))
+* ignore superseded registry retries after newer publication ([95165be](https://github.com/dcc-mcp/dcc-mcp-maya/commit/95165be877d3153c58222e162930e354d4a38db9))
+* keep registry retry pending across successive lock contentions ([8e73161](https://github.com/dcc-mcp/dcc-mcp-maya/commit/8e7316181afa7ec40ee06473157792576e1622dc))
+* keep retry worker active until its exit is committed ([7302085](https://github.com/dcc-mcp/dcc-mcp-maya/commit/73020851352e12e942213d9a85eb5b5f3d9b6f77))
+* **launch:** dispatch new scene and honor explicit bootstrap module ([e775919](https://github.com/dcc-mcp/dcc-mcp-maya/commit/e775919ba9af513601f1691b420f22bdd25f178c))
+* **launch:** require explicit readiness and validate tools/call results ([4500db1](https://github.com/dcc-mcp/dcc-mcp-maya/commit/4500db1440c02ad46e1547dc4a28bb2c00d0bde3))
+* **launch:** reuse an existing routable Maya before spawning a host ([88644cf](https://github.com/dcc-mcp/dcc-mcp-maya/commit/88644cf2d3a168909afbd05ae255c7a579b371a4))
+* **launch:** reuse an existing routable Maya before spawning a host ([7994d79](https://github.com/dcc-mcp/dcc-mcp-maya/commit/7994d797866c72b34c70f7142dd2db41372299bc))
+* **launch:** verify routing before reporting a reusable Maya ([0b61690](https://github.com/dcc-mcp/dcc-mcp-maya/commit/0b61690da566185b5002f3a3215d45837e651ae4))
+* load the Maya plug-in safely in batch mode ([cf10f3f](https://github.com/dcc-mcp/dcc-mcp-maya/commit/cf10f3f36c9b392a5076b9c37af822f3ca400359))
+* publish native MCP state in embedded registry rows ([09c334d](https://github.com/dcc-mcp/dcc-mcp-maya/commit/09c334dc3ea59583d2f692aa070d795815af5b4e))
+* retire userSetup auto-loaded server before headless mayapy serving ([#635](https://github.com/dcc-mcp/dcc-mcp-maya/issues/635)) ([7cb272d](https://github.com/dcc-mcp/dcc-mcp-maya/commit/7cb272d3db031049dee4a4cb8c5180d343f7c65d))
+* retry embedded registry metadata patch after lock contention ([d61a3f8](https://github.com/dcc-mcp/dcc-mcp-maya/commit/d61a3f84cca5ce2dcc6e0a6914fd32f35b4f2bf6))
+* skip MCP plug-in auto-load in batch Maya sessions ([fae4c6b](https://github.com/dcc-mcp/dcc-mcp-maya/commit/fae4c6bb068d666f125ae5085767f27b062d55a9))
+* skip MCP plug-in auto-load in batch Maya sessions ([10eb589](https://github.com/dcc-mcp/dcc-mcp-maya/commit/10eb589c960a187d8743677f53ce84debe4d45ee))
+
+
+### Documentation
+
+* clarify viewport capture focus ([4a3e16c](https://github.com/dcc-mcp/dcc-mcp-maya/commit/4a3e16ca29ef9f17060aff613d954d9a6c8f2dc2))
+* correct Maya runtime guidance ([065241b](https://github.com/dcc-mcp/dcc-mcp-maya/commit/065241be0614073464726d3885a9801a4e26d7f1))
+* translate Maya snapshot guidance ([b85fc38](https://github.com/dcc-mcp/dcc-mcp-maya/commit/b85fc38f01102a6d7b1dcbe1d6c16710fbee0608))
+
 ## [0.9.47](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.46...v0.9.47) (2026-12-05)
 
 
