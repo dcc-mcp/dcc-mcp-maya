@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -57,6 +59,166 @@ def _registry_directory(registry_base: Optional[PathLike] = None) -> Path:
     return Path(registry_base if registry_base is not None else default_registry_dir()).resolve()
 
 
+def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Optional[Dict[str, Any]]:
+    """Decide whether an existing routable Maya can continue a task.
+
+    Returns a routing hint only; the scene operation itself is executed by
+    the caller through the selected instance. ``None`` means no reusable
+    instance was observed and a new host may be launched. A candidate that is
+    present but not routable, or ambiguous, returns a blocked result so this
+    launcher never spawns a duplicate host or claims a scene action it did not
+    perform.
+    """
+    try:
+        from dcc_mcp_core._runtime.instance_reuse import (  # noqa: PLC0415
+            ATTACH,
+            BLOCKED,
+            NEW_SCENE,
+            ObservedInstance,
+            decide_instance_reuse,
+        )
+    except ImportError:
+        return None
+
+    services_path = Path(registry_dir) / "services.json"
+    if not services_path.is_file():
+        return None
+    try:
+        payload = json.loads(services_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+
+    observations = []
+    routes: Dict[str, str] = {}
+    for entry in _iter_registry_entries(payload):
+        metadata = entry.get("metadata") or {}
+        if not isinstance(metadata, dict):
+            continue
+        dcc_type = entry.get("dcc_type") or metadata.get("dcc_type")
+        if dcc_type != "maya":
+            continue
+        instance_id = entry.get("instance_id") or entry.get("id")
+        pid = entry.get("host_pid") or metadata.get("host_pid") or entry.get("pid")
+        pid_value = 0
+        if isinstance(pid, int) or (isinstance(pid, str) and pid.isdigit()):
+            pid_value = int(pid)
+        port = entry.get("port")
+        port_value = port if isinstance(port, int) and port > 0 else 0
+        mcp_url = metadata.get("mcp_url") or (
+            "http://{}:{}/mcp".format(entry.get("host") or "127.0.0.1", port_value) if port_value else ""
+        )
+        # A row without an endpoint, or one still booting, cannot be routed to.
+        # Treat it as a known-but-unroutable instance, never as a launch signal
+        # and never as a successful reuse.
+        # Only an explicit "ready" dispatch status is routable; a missing or
+        # empty status must never be assumed ready.
+        routable = bool(mcp_url) and str(metadata.get("dispatch_status") or "").strip().lower() == "ready"
+        observations.append(
+            ObservedInstance(
+                instance_id=str(instance_id) if instance_id else "",
+                dcc_type="maya",
+                pid=pid_value,
+                routable=routable,
+            )
+        )
+        if routable:
+            routes[str(instance_id)] = str(mcp_url)
+    if not observations:
+        return None
+
+    decision = decide_instance_reuse(observations, "maya")
+    if decision.action == BLOCKED:
+        return {
+            "ready": False,
+            "reused": False,
+            "reuse_action": "blocked",
+            "reuse_reason": decision.reason,
+            "bootstrap_log": os.fspath(log_path),
+            "next_action": "wait_for_registration_or_select_instance",
+        }
+    if decision.action not in (ATTACH, NEW_SCENE):
+        return None
+    return {
+        "reused": True,
+        "reuse_action": decision.action,
+        "instance_id": decision.instance_id,
+        "maya_pid": decision.pid,
+        "mcp_url": routes.get(decision.instance_id or ""),
+        "bootstrap_log": os.fspath(log_path),
+    }
+
+
+def _call_tool(mcp_url: str, tool_name: str, timeout_secs: float = 30.0) -> Dict[str, Any]:
+    """Invoke one MCP tool on an existing instance via its existing endpoint.
+
+    This uses the standard JSON-RPC ``tools/call`` wire method already used by
+    the CLI and the sidecar readiness probes; it introduces no new protocol.
+    """
+    url = str(mcp_url or "").strip()
+    if not url:
+        return {"ok": False, "error": "no mcp_url for selected instance"}
+    payload = {
+        "jsonrpc": "2.0",
+        "id": "gui-bootstrap-" + uuid.uuid4().hex,
+        "method": "tools/call",
+        "params": {"name": tool_name, "arguments": {}},
+    }
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            # MCP Streamable HTTP endpoints may reply with SSE frames.
+            "Accept": "application/json, text/event-stream",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=max(0.1, float(timeout_secs))) as response:
+            body = response.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return {"ok": False, "error": "{}: {}".format(type(exc).__name__, exc)}
+    parsed = _parse_mcp_response(body)
+    if not isinstance(parsed, dict):
+        return {"ok": False, "error": "invalid JSON-RPC response"}
+    if parsed.get("error") is not None:
+        return {"ok": False, "error": "JSON-RPC error: {}".format(parsed["error"])}
+    if parsed.get("id") != payload["id"]:
+        return {"ok": False, "error": "JSON-RPC response id mismatch"}
+    result = parsed.get("result")
+    # A valid tools/call result is an object; anything else (including a
+    # text-only failure payload) is not proof the operation succeeded.
+    if not isinstance(result, dict):
+        return {"ok": False, "error": "malformed tools/call result"}
+    if result.get("isError") is True or result.get("success") is False:
+        detail = result.get("message") or result.get("error") or result.get("content")
+        return {"ok": False, "error": "tool failed: {}".format(detail)}
+    return {"ok": True, "result": result}
+
+
+def _parse_mcp_response(body: str) -> Any:
+    """Parse a JSON-RPC body, including the ``data:`` frames of an SSE reply."""
+    text = str(body or "").strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    frames = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("data:"):
+            data = line[len("data:") :].strip()
+            if not data:
+                continue
+            try:
+                frames.append(json.loads(data))
+            except json.JSONDecodeError:
+                continue
+    return frames[-1] if frames else None
+
+
 def launch_maya_gui(
     *,
     maya_executable: PathLike,
@@ -80,6 +242,16 @@ def launch_maya_gui(
         else Path(tempfile.gettempdir()) / "dcc-mcp-maya" / "gui-bootstrap-{}.jsonl".format(uuid.uuid4().hex)
     )
     resolved_registry_base = _registry_directory(registry_base)
+    # An explicit trusted bootstrap module must run in a fresh process; reusing
+    # an existing instance would silently skip that configured entry point.
+    if bootstrap_module is None:
+        reusable = _reusable_instance_result(resolved_registry_base, resolved_log_path)
+        if reusable is not None:
+            if reusable.get("reuse_action") == "new_scene":
+                call = _call_tool(reusable.get("mcp_url") or "", "new_scene")
+                reusable["scene_result"] = call
+                reusable["ready"] = bool(call.get("ok"))
+            return reusable
     env = os.environ.copy()
     env[ENV_GUI_BOOTSTRAP_LOG] = os.fspath(resolved_log_path)
     env["DCC_MCP_REGISTRY_DIR"] = os.fspath(resolved_registry_base)
@@ -452,7 +624,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     payload = {"schema_version": 1}
     payload.update(result)
     print(json.dumps(payload, sort_keys=True))
-    return 0 if result["ready"] else 10
+    return 0 if result.get("ready", False) else 10
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised through ``main``

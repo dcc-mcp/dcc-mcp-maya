@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from types import ModuleType, SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -308,6 +309,368 @@ def test_launch_without_registry_override_targets_the_shared_user_registry(tmp_p
 
     assert result["ready"] is True
     assert captured["env"]["DCC_MCP_REGISTRY_DIR"] == str(shared_registry.resolve())
+
+
+def _install_fake_reuse_rule(monkeypatch, action: str) -> None:
+    """Inject a minimal stand-in for the core reuse rule module."""
+    module = ModuleType("dcc_mcp_core._runtime.instance_reuse")
+    module.ATTACH = "attach"
+    module.NEW_SCENE = "new_scene"
+    module.BLOCKED = "blocked"
+
+    class ObservedInstance:
+        def __init__(self, *, instance_id, dcc_type, pid=0, routable=True, scene_dirty=False):
+            self.instance_id = instance_id
+            self.dcc_type = dcc_type
+            self.pid = pid
+            self.routable = routable
+            self.scene_dirty = scene_dirty
+
+    def decide(observations, dcc_type, **_kwargs):
+        routable = [item for item in observations if item.routable]
+        if not routable:
+            return SimpleNamespace(action="blocked", instance_id=None, pid=0, reason="pending_instance_registration")
+        first = routable[0]
+        return SimpleNamespace(
+            action=action,
+            instance_id=first.instance_id,
+            pid=first.pid,
+            reason="scene_clean",
+        )
+
+    module.ObservedInstance = ObservedInstance
+    module.decide_instance_reuse = decide
+    monkeypatch.setitem(sys.modules, "dcc_mcp_core._runtime.instance_reuse", module)
+
+
+def test_existing_routable_maya_is_reused_without_spawning_a_host(tmp_path, monkeypatch) -> None:
+    _install_fake_reuse_rule(monkeypatch, "new_scene")
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    registry_base = tmp_path / "registry"
+    registry_base.mkdir()
+    (registry_base / "services.json").write_text(
+        json.dumps(
+            [
+                {
+                    "instance_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                    "dcc_type": "maya",
+                    "pid": 4125,
+                    "port": 18080,
+                    "metadata": {
+                        "mcp_url": "http://127.0.0.1:18080/mcp",
+                        "dispatch_status": "ready",
+                    },
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    popen = MagicMock()
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+    dispatched = {}
+
+    def fake_call_tool(url, tool_name, timeout_secs=30.0):
+        dispatched["url"] = url
+        dispatched["tool"] = tool_name
+        return {"ok": True, "result": {}}
+
+    monkeypatch.setattr(gui_bootstrap, "_call_tool", fake_call_tool)
+
+    result = launch_maya_gui(
+        maya_executable=maya_executable,
+        log_path=log_path,
+        registry_base=registry_base,
+        timeout_secs=0.1,
+    )
+
+    assert result["reused"] is True
+    assert result["reuse_action"] == "new_scene"
+    assert result["maya_pid"] == 4125
+    assert result["instance_id"] == "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    assert result["ready"] is True
+    # The new_scene operation must actually be dispatched to the chosen instance.
+    assert dispatched == {"url": "http://127.0.0.1:18080/mcp", "tool": "new_scene"}
+    assert result["scene_result"]["ok"] is True
+    popen.assert_not_called()
+
+
+def test_launch_still_spawns_when_rule_says_launch(tmp_path, monkeypatch) -> None:
+    _install_fake_reuse_rule(monkeypatch, "launch")
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    registry_base = tmp_path / "registry"
+    registry_base.mkdir()
+    (registry_base / "services.json").write_text(json.dumps([]), encoding="utf-8")
+    captured = {}
+
+    def fake_popen(args, *, env):
+        captured["env"] = env
+        record_bootstrap_stage(log_path, "bootstrap_complete", "succeeded")
+        return SimpleNamespace(pid=4125)
+
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", fake_popen)
+
+    result = launch_maya_gui(
+        maya_executable=maya_executable,
+        log_path=log_path,
+        registry_base=registry_base,
+        timeout_secs=0.1,
+    )
+
+    assert captured, "Popen must be called when the rule requests a launch"
+    assert result["maya_pid"] == 4125
+
+
+def test_endpoint_less_stale_row_is_not_reported_as_ready(tmp_path, monkeypatch) -> None:
+    """Review finding: a stale row with no endpoint must not claim ready=True."""
+    _install_fake_reuse_rule(monkeypatch, "new_scene")
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    registry_base = tmp_path / "registry"
+    registry_base.mkdir()
+    (registry_base / "services.json").write_text(
+        json.dumps([{"instance_id": "stale", "dcc_type": "maya", "pid": 2147483647}]),
+        encoding="utf-8",
+    )
+    popen = MagicMock()
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+
+    result = launch_maya_gui(
+        maya_executable=maya_executable,
+        log_path=log_path,
+        registry_base=registry_base,
+        timeout_secs=0.1,
+    )
+
+    assert result.get("reused") is not True
+    assert result.get("ready") is not True
+    assert result.get("reuse_action") == "blocked"
+
+
+def test_ambiguous_candidates_are_blocked_not_spawned(tmp_path, monkeypatch) -> None:
+    """Review finding: two candidate rows must not call Popen."""
+    module = ModuleType("dcc_mcp_core._runtime.instance_reuse")
+    module.ATTACH = "attach"
+    module.NEW_SCENE = "new_scene"
+    module.BLOCKED = "blocked"
+
+    class ObservedInstance:
+        def __init__(self, *, instance_id, dcc_type, pid=0, routable=True, scene_dirty=False):
+            self.instance_id = instance_id
+            self.dcc_type = dcc_type
+            self.pid = pid
+            self.routable = routable
+            self.scene_dirty = scene_dirty
+
+    def decide(observations, dcc_type, **_kwargs):
+        return SimpleNamespace(action="blocked", instance_id=None, pid=0, reason="ambiguous_instances")
+
+    module.ObservedInstance = ObservedInstance
+    module.decide_instance_reuse = decide
+    monkeypatch.setitem(sys.modules, "dcc_mcp_core._runtime.instance_reuse", module)
+
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    registry_base = tmp_path / "registry"
+    registry_base.mkdir()
+    (registry_base / "services.json").write_text(
+        json.dumps(
+            [
+                {
+                    "instance_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                    "dcc_type": "maya",
+                    "port": 18080,
+                    "metadata": {"dispatch_status": "ready"},
+                },
+                {
+                    "instance_id": "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
+                    "dcc_type": "maya",
+                    "port": 18081,
+                    "metadata": {"dispatch_status": "ready"},
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    popen = MagicMock()
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+
+    result = launch_maya_gui(
+        maya_executable=maya_executable,
+        log_path=log_path,
+        registry_base=registry_base,
+        timeout_secs=0.1,
+    )
+
+    assert result.get("reuse_action") == "blocked"
+    popen.assert_not_called()
+
+
+def test_explicit_bootstrap_module_skips_reuse_and_spawns_fresh_host(tmp_path, monkeypatch) -> None:
+    """Review finding: a trusted bootstrap module must run in a new process."""
+    _install_fake_reuse_rule(monkeypatch, "new_scene")
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    registry_base = tmp_path / "registry"
+    registry_base.mkdir()
+    (registry_base / "services.json").write_text(
+        json.dumps(
+            [
+                {
+                    "instance_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                    "dcc_type": "maya",
+                    "port": 18080,
+                    "metadata": {
+                        "mcp_url": "http://127.0.0.1:18080/mcp",
+                        "dispatch_status": "ready",
+                    },
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    popen = MagicMock(return_value=SimpleNamespace(pid=4125))
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+    monkeypatch.setattr(gui_bootstrap, "probe_gui_readiness", lambda **_kw: {"ready": True})
+    monkeypatch.setattr(gui_bootstrap, "_call_tool", MagicMock())
+
+    result = launch_maya_gui(
+        maya_executable=maya_executable,
+        log_path=log_path,
+        registry_base=registry_base,
+        timeout_secs=0.1,
+        bootstrap_module="studio.maya_owner",
+    )
+
+    assert result["ready"] is True
+    assert result.get("reused") is None
+    popen.assert_called_once()
+
+
+def test_call_tool_posts_standard_mcp_tools_call(tmp_path, monkeypatch) -> None:
+    """The dispatcher uses the existing JSON-RPC tools/call wire method."""
+    captured = {}
+
+    class FakeResponse:
+        status = 200
+
+        def read(self):
+            payload = dict(captured["payload"])
+            return json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": {"content": []}}).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        captured["accept"] = request.headers.get("Accept")
+        return FakeResponse()
+
+    monkeypatch.setattr(gui_bootstrap.urllib.request, "urlopen", fake_urlopen)
+
+    result = gui_bootstrap._call_tool("http://127.0.0.1:18080/mcp", "new_scene")
+
+    assert result["ok"] is True
+    assert captured["url"] == "http://127.0.0.1:18080/mcp"
+    assert captured["payload"]["method"] == "tools/call"
+    assert captured["payload"]["params"]["name"] == "new_scene"
+    assert "text/event-stream" in captured["accept"]
+
+
+def _respond_with(body: str):
+    class FakeResponse:
+        status = 200
+
+        def read(self):
+            return body.encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    return FakeResponse()
+
+
+def _respond_echoing_id(monkeypatch, field: str, value: Any) -> None:
+    """Reply with a JSON-RPC envelope whose id matches the outgoing request."""
+
+    def fake_urlopen(request, timeout):
+        rid = json.loads(request.data.decode("utf-8"))["id"]
+        return _respond_with(json.dumps({"jsonrpc": "2.0", "id": rid, field: value}))
+
+    monkeypatch.setattr(gui_bootstrap.urllib.request, "urlopen", fake_urlopen)
+
+
+def test_call_tool_rejects_json_rpc_error_and_malformed_results(monkeypatch) -> None:
+    """Review finding: JSON-RPC errors / malformed results must not be success."""
+    _respond_echoing_id(monkeypatch, "error", {"code": -32603})
+    assert gui_bootstrap._call_tool("http://127.0.0.1:18080/mcp", "new_scene")["ok"] is False
+    # A text-only failure body is not a valid tools/call object result.
+    monkeypatch.setattr(
+        gui_bootstrap.urllib.request,
+        "urlopen",
+        lambda *_a, **_k: _respond_with("boom"),
+    )
+    assert gui_bootstrap._call_tool("http://127.0.0.1:18080/mcp", "new_scene")["ok"] is False
+    # A JSON reply whose result is not an object is likewise a failure.
+    _respond_echoing_id(monkeypatch, "result", "failed")
+    assert gui_bootstrap._call_tool("http://127.0.0.1:18080/mcp", "new_scene")["ok"] is False
+
+
+def test_call_tool_accepts_sse_framed_success(monkeypatch) -> None:
+    def fake_urlopen(request, timeout):
+        rid = json.loads(request.data.decode("utf-8"))["id"]
+        return _respond_with('data: {{"jsonrpc":"2.0","id":"{}","result":{{"content":[]}}}}\n\n'.format(rid))
+
+    monkeypatch.setattr(gui_bootstrap.urllib.request, "urlopen", fake_urlopen)
+    assert gui_bootstrap._call_tool("http://127.0.0.1:18080/mcp", "new_scene")["ok"] is True
+
+
+def test_missing_dispatch_status_is_not_routable(tmp_path, monkeypatch) -> None:
+    """Review finding: missing/empty dispatch_status must not mean ready."""
+    _install_fake_reuse_rule(monkeypatch, "new_scene")
+    maya_executable = tmp_path / "maya.exe"
+    maya_executable.write_bytes(b"")
+    log_path = tmp_path / "bootstrap.jsonl"
+    registry_base = tmp_path / "registry"
+    registry_base.mkdir()
+    (registry_base / "services.json").write_text(
+        json.dumps(
+            [
+                {
+                    "instance_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                    "dcc_type": "maya",
+                    "port": 18080,
+                    "metadata": {"mcp_url": "http://127.0.0.1:18080/mcp"},
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    popen = MagicMock()
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+
+    result = launch_maya_gui(
+        maya_executable=maya_executable,
+        log_path=log_path,
+        registry_base=registry_base,
+        timeout_secs=0.1,
+    )
+
+    assert result.get("reuse_action") == "blocked"
+    popen.assert_not_called()
 
 
 def test_cli_prints_one_json_diagnosis_and_uses_stable_not_ready_exit(monkeypatch, capsys) -> None:
