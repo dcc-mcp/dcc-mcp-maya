@@ -1107,6 +1107,9 @@ def assemble_portable(
     module_dir, expected_roots = assemble(project_root, version, platform, output, _with_core_contract=True)
 
     packaging_dir = project_root / "packaging"
+    # The installer delegates managed-hook replacement to this helper so an
+    # in-place upgrade refreshes the packaged hook without touching user code.
+    shutil.copy2(packaging_dir / "manage_user_setup.py", module_dir / "scripts" / "manage_user_setup.py")
     if platform == "win64":
         shutil.copy2(packaging_dir / "install.bat", module_dir / "install.bat")
         shutil.copy2(packaging_dir / "uninstall.bat", module_dir / "uninstall.bat")

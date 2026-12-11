@@ -50,17 +50,32 @@ echo " Generated $MOD_DEST/dcc_mcp_maya.mod"
 mkdir -p "$SCRIPTS_DEST"
 
 USERSETUP_DEST="$SCRIPTS_DEST/userSetup.py"
-if [ ! -f "$USERSETUP_DEST" ]; then
-    cp "$MODULE_DIR/scripts/userSetup.py" "$USERSETUP_DEST"
-    echo " Deployed userSetup.py"
-else
-    if ! grep -q "dcc_mcp_maya" "$USERSETUP_DEST" 2>/dev/null; then
-        echo "" >> "$USERSETUP_DEST"
-        cat "$MODULE_DIR/scripts/userSetup.py" >> "$USERSETUP_DEST"
-        echo " Appended to existing userSetup.py"
-    else
-        echo " userSetup.py already configured, skipping."
+PACKAGED_HOOK="$MODULE_DIR/scripts/userSetup.py"
+HOOK_MANAGER="$MODULE_DIR/scripts/manage_user_setup.py"
+
+# Locate an interpreter for the managed-hook updater.  mayapy is preferred on
+# macOS, where a system python3 is not guaranteed to be present.
+HOOK_PY=""
+for candidate in /Applications/Autodesk/maya2026/Maya.app/Contents/bin/mayapy \
+                 /Applications/Autodesk/maya2025/Maya.app/Contents/bin/mayapy \
+                 /Applications/Autodesk/maya2024/Maya.app/Contents/bin/mayapy \
+                 /Applications/Autodesk/maya2023/Maya.app/Contents/bin/mayapy \
+                 python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+        HOOK_PY="$candidate"
+        break
     fi
+done
+
+if [ -n "$HOOK_PY" ]; then
+    "$HOOK_PY" "$HOOK_MANAGER" --packaged "$PACKAGED_HOOK" --dest "$USERSETUP_DEST" || {
+        echo " ERROR: Failed to deploy userSetup.py." >&2
+        exit 1
+    }
+else
+    echo " ERROR: No Python interpreter found to deploy userSetup.py." >&2
+    echo " Install Python 3 and re-run." >&2
+    exit 1
 fi
 
 echo

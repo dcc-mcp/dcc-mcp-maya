@@ -589,8 +589,18 @@ class TestPackagingInstallers:
         )
         (module / "scripts").mkdir()
         (module / "scripts" / "userSetup.py").write_text("# dcc_mcp_maya test fixture\n", encoding="utf-8")
+        shutil.copy2(PROJECT_ROOT / "packaging" / "manage_user_setup.py", module / "scripts" / "manage_user_setup.py")
         home = tmp_path / "home"
-        env = dict(os.environ, HOME=str(home), OSTYPE=ostype)
+        # The managed-hook helper needs a Python 3 interpreter. Minimal test
+        # images (e.g. the mayapy-only container) have none on PATH, so expose
+        # the interpreter running the tests as ``python3`` for this subprocess.
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        python_shim = bin_dir / "python3"
+        python_shim.write_text('#!/bin/bash\nexec "%s" "$@"\n' % sys.executable, encoding="utf-8")
+        python_shim.chmod(0o755)
+        path = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+        env = dict(os.environ, HOME=str(home), OSTYPE=ostype, PATH=path)
         subprocess.run([shutil.which("bash"), str(module / "install.sh")], env=env, check=True, capture_output=True)
         descriptor = (home / relative_modules / "dcc_mcp_maya.mod").read_text(encoding="utf-8")
         headers = [line for line in descriptor.splitlines() if line.startswith("+")]
@@ -612,6 +622,36 @@ class TestPackagingInstallers:
 
         assert 'set "LEGACY_MOD_FILE=%MOD_DEST%\\dcc-mcp-maya.mod"' in installer
         assert 'del /q "%LEGACY_MOD_FILE%"' in installer
+
+    def test_installers_delegate_hook_refresh_to_managed_helper(self):
+        """In-place upgrades must refresh the hook, not skip on any match."""
+        windows = (PROJECT_ROOT / "packaging" / "install.bat").read_text(encoding="utf-8")
+        unix = (PROJECT_ROOT / "packaging" / "install.sh").read_text(encoding="utf-8")
+
+        for installer in (windows, unix):
+            assert "manage_user_setup.py" in installer
+            assert "--packaged" in installer
+            assert "--dest" in installer
+            # The old substring check that made upgrades skip unconditionally
+            # must be gone from both installers.
+            assert "already configured, skipping" not in installer
+
+    def test_portable_assembly_includes_hook_manager(self):
+        """The managed helper must ship in the portable ZIP's scripts dir."""
+        source = (ASSEMBLE_MOD).read_text(encoding="utf-8")
+
+        assert 'packaging_dir / "manage_user_setup.py"' in source
+        assert 'module_dir / "scripts" / "manage_user_setup.py"' in source
+
+    def test_windows_installer_keeps_helper_diagnostics(self):
+        """Helper failures must not be hidden or reported as missing Python."""
+        installer = (PROJECT_ROOT / "packaging" / "install.bat").read_text(encoding="utf-8")
+
+        # Interpreter availability is probed separately before running the
+        # helper, so its stdout/stderr stay visible on real deployment errors.
+        assert "where py >nul 2>&1" in installer
+        assert "where python >nul 2>&1" in installer
+        assert '--dest "%USERSETUP_DEST%" >nul' not in installer
 
 
 def _setup_project(tmp_path: Path, core_version: str = "0.15.0", core_upper: str = "0.21.0") -> Path:
@@ -636,6 +676,7 @@ def _setup_project(tmp_path: Path, core_version: str = "0.15.0", core_upper: str
     (pkg_dir / "uninstall.bat").write_text("@echo uninstall", encoding="utf-8")
     (pkg_dir / "install.sh").write_text("#!/bin/bash\necho install", encoding="utf-8")
     (pkg_dir / "uninstall.sh").write_text("#!/bin/bash\necho uninstall", encoding="utf-8")
+    (pkg_dir / "manage_user_setup.py").write_text("# helper\n", encoding="utf-8")
     (pkg_dir / "README.txt").write_text("Readme", encoding="utf-8")
     (pkg_dir / "README-pipeline.txt").write_text("Pipeline Readme", encoding="utf-8")
 
