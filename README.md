@@ -163,6 +163,16 @@ The Maya plugin starts a Rust `dcc-mcp-server` sidecar by default, so HTTP and g
 
 ## Showcase
 
+### Canonical 5-Stage Character Rigging (Recorded with StageCut)
+
+[![Part-by-part Maya character rig showcase recorded with StageCut](docs/images/maya-voxy-rig-showcase-thumb.png)](docs/images/maya-voxy-rig-showcase.mp4)
+
+[**▶ Watch Maya Rig Showcase MP4 (1280×720, 30 fps, 24 s)**](docs/images/maya-voxy-rig-showcase.mp4)
+
+- **Pipeline:** Follows `maya-rigging`'s canonical 5-stage production order (*Archetype Classification → Clean Model Gate → Full Skeleton & LRA Orientation → Skinning & Joint-Only Deformation Verification → Skeleton-Driven Control Rig*) with zero `nonLinear` deformers, 6 color-coded Display Layers, and 5 Selection Sets.
+- **Part-by-part verification:** Isolates every controllable subsystem in anatomical order — Global Master, Root/COG, Spine + volume-preserving Squash/Bend, Paws + `FollowBody` space switch, Feet Roll/Bank, Eye Aim + front-of-chain facial blendShapes, secondary accessories/FK cloth, and baked action clips.
+- **Video production:** Recorded, highlighted, privacy-redacted, and rendered at 30 fps with **[StageCut](https://github.com/dcc-mcp/stagecut)** (`edit.chapters` non-overlapping top chapter strip + auto-clamped Channel Box callouts + frosted-glass redaction).
+
 ### Houdini → Maya AssetSync v2
 
 ![Houdini-authored honeybee model, groom, and animation synchronized into Maya with AssetSync v2 and rendered with Arnold](docs/images/maya-asset-sync-arnold-showcase.gif)
