@@ -48,16 +48,18 @@ class TestRenderUserSetup:
     def test_marked_upgrade_replaces_only_managed_block(self):
         installed = (
             "# operator header\n"
-            + manager.BEGIN + "\n"
+            + manager.BEGIN
+            + "\n"
             + 'HOOK = "v1"\n'
-            + manager.END + "\n"
+            + manager.END
+            + "\n"
             + "USER_KEEP_MARKER = True\n"
         )
 
         result = manager.render_user_setup(installed, 'HOOK = "v2"\n')
 
         assert 'HOOK = "v2"' in result
-        assert "HOOK = \"v1\"" not in result
+        assert 'HOOK = "v1"' not in result
         assert "# operator header" in result
         assert "USER_KEEP_MARKER = True" in result
         assert result.count(manager.BEGIN) == 1
@@ -82,12 +84,7 @@ class TestRenderUserSetup:
         assert 'USER_KEEP_MARKER = "kept"' in result
 
     def test_crlf_file_stays_crlf(self):
-        installed = (
-            "# operator\r\n"
-            + manager.BEGIN + "\r\n"
-            + 'HOOK = "v1"\r\n'
-            + manager.END + "\r\n"
-        )
+        installed = "# operator\r\n" + manager.BEGIN + "\r\n" + 'HOOK = "v1"\r\n' + manager.END + "\r\n"
 
         result = manager.render_user_setup(installed, 'HOOK = "v2"\n')
 
