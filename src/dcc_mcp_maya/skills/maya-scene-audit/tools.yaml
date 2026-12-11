@@ -65,7 +65,7 @@ tools:
     and reported distances use the scene displayed linear unit, which is also the unit of
     exactWorldBoundingBox values, so they are compared directly. Object aliases resolving to
     the same transform are deduplicated; missing objects, fewer than two distinct objects, or
-    unavailable bounds return an explicit error. Never mutates the scene.
+    unavailable bounds return an explicit error.
   execution: sync
   affinity: main
   source_file: scripts/check_scene_clearance.py
