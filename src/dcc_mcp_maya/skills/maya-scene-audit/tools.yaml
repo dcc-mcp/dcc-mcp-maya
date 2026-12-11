@@ -61,9 +61,11 @@ tools:
         type: object
 - name: check_scene_clearance
   description: Read-only world-space clearance assertion. Computes the minimum bounding-box
-    distance between the named objects and reports pairs below min_distance. Distances use
-    Maya internal centimetres; the displayed linear unit is returned for reference. Missing
-    objects or unavailable bounds return an explicit error. Never mutates the scene.
+    distance between distinct objects and reports pairs below min_distance. Both min_distance
+    and reported distances use the scene displayed linear unit, which is also the unit of
+    exactWorldBoundingBox values, so they are compared directly. Object aliases resolving to
+    the same transform are deduplicated; missing objects, fewer than two distinct objects, or
+    unavailable bounds return an explicit error. Never mutates the scene.
   execution: sync
   affinity: main
   source_file: scripts/check_scene_clearance.py
@@ -94,7 +96,8 @@ tools:
       min_distance:
         type: number
         minimum: 0
-        description: Required minimum world-space distance in Maya internal units.
+        description: Required minimum world-space distance in the scene displayed linear unit
+          (queried via currentUnit(linear=True), default cm).
       format:
         type: string
         enum:

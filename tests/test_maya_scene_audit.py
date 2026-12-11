@@ -158,21 +158,36 @@ def test_audit_scene_clean_scene_returns_explicit_empty_result():
 
 
 def test_audit_scene_excludes_parent_child_overlap():
+    """Parent and child overlapping meshes must not be reported as a collision.
+
+    The mock deliberately reports an actual parent/child relationship
+    (``allDescendents`` on the parent returns the child). Without the exclusion
+    logic this test would fail because the two boxes fully overlap.
+    """
     cmds = MagicMock()
     cmds.ls.side_effect = lambda *args, **kwargs: (
         ["|parentShape", "|childShape"] if kwargs.get("type") == "mesh" else []
     )
-    cmds.nodeType.return_value = "transform"
-    cmds.listRelatives.side_effect = lambda node, **kwargs: (
-        ["|parentShape" if "parent" in str(node) else "|childShape"]
-        if kwargs.get("shapes")
-        else ["|parent"]
-        if kwargs.get("parent") and "child" in str(node)
-        else ["|child"]
-        if kwargs.get("allDescendents") and "parent" in str(node)
-        else []
-    )
-    cmds.exactWorldBoundingBox.return_value = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+
+    def _node_type(node):
+        return "mesh" if str(node).endswith("Shape") else "transform"
+
+    def _relatives(node, **kwargs):
+        node = str(node)
+        if kwargs.get("parent"):
+            if node == "|parentShape":
+                return ["|parent"]
+            if node == "|childShape":
+                return ["|child"]
+        if kwargs.get("shapes"):
+            return ["|parentShape"] if node == "|parent" else ["|childShape"]
+        if kwargs.get("allDescendents") and node == "|parent":
+            return ["|child"]
+        return []
+
+    cmds.nodeType.side_effect = _node_type
+    cmds.listRelatives.side_effect = _relatives
+    cmds.exactWorldBoundingBox.return_value = [0.0, 0.0, 0.0, 2.0, 2.0, 2.0]
     cmds.listConnections.side_effect = lambda node, **kwargs: (
         ["sg"] if kwargs.get("type") == "shadingEngine" else ["mat"]
     )
@@ -180,7 +195,12 @@ def test_audit_scene_excludes_parent_child_overlap():
     result = load_and_call("maya-scene-audit/scripts/audit_scene.py", cmds)
 
     assert result["success"] is True, result
-    assert result["context"]["audit"]["overlap_pair_count"] == 0
+    audit = result["context"]["audit"]
+    assert audit["object_count"] == 2
+    assert audit["overlap_pair_count"] == 0
+    assert audit["findings"] == []  # no default names/materials missing either
+    # Guard against a vacuous pass: removing the exclusion would find 1 pair.
+    assert all(finding["type"] != "overlap" for finding in audit["findings"])
 
 
 def test_audit_scene_summary_and_bounded_findings():
@@ -273,3 +293,117 @@ def test_both_tools_are_read_only_annotations():
         assert tool["read_only"] is True
         assert tool["destructive"] is False
         assert tool["annotations"]["read_only_hint"] is True
+
+
+def test_audit_scene_material_query_failure_is_reported_unknown():
+    cmds = _audit_cmds()
+    original = cmds.listConnections.side_effect
+
+    def _list_connections(node, **kwargs):
+        if str(node).endswith(".surfaceShader") and "pCube3Shape" in str(node):
+            raise RuntimeError("surfaceShader query unavailable")
+        return original(node, **kwargs)
+
+    cmds.listConnections.side_effect = _list_connections
+    result = load_and_call("maya-scene-audit/scripts/audit_scene.py", cmds)
+
+    assert result["success"] is True, result
+    audit = result["context"]["audit"]
+    assert "materials" in audit["unavailable"]
+    # pCube3 must not be reported as missing material when the query failed.
+    assert all(f["transform"] != "|pCube3" for f in audit["findings"] if f["type"] == "missing_material")
+
+
+def test_audit_scene_explicit_scope_ignores_discovery_cap():
+    result = _audit(object_names=["pCube1", "hero_mesh"], max_objects=1)
+
+    assert result["success"] is True, result
+    audit = result["context"]["audit"]
+    assert audit["object_count"] == 2
+    assert audit["missing_material_count"] == 1  # hero_mesh still checked
+    assert audit["truncated"] is False
+    assert any(f["object"] == "hero_mesh" for f in audit["findings"] if f["type"] == "missing_material")
+
+
+def test_check_scene_clearance_uses_display_unit():
+    """Bounds are already in the display unit in real Maya; compare directly."""
+    cmds = _audit_cmds()
+    cmds.currentUnit.return_value = "m"  # display metres
+
+    # Maya scales exactWorldBoundingBox with the display unit, so model metres
+    # by scaling the mock's centimetre bounds down by 100.
+    def _bounds_in_metres(node):
+        box = _audit_cmds().exactWorldBoundingBox.side_effect(node)
+        return [value / 100.0 for value in box]
+
+    cmds.exactWorldBoundingBox.side_effect = _bounds_in_metres
+    result = load_and_call(
+        "maya-scene-audit/scripts/check_scene_clearance.py",
+        cmds,
+        objects=["pCube3", "hero_mesh"],
+        min_distance=0.1,  # 0.1 m; boxes are ~0.329 m apart
+    )
+
+    assert result["success"] is True, result
+    clearance = result["context"]["clearance"]
+    expected_m = 19.0 * (3**0.5) / 100.0  # 19 cm gap on each of 3 axes
+    assert clearance["linear_unit"] == "m"
+    assert abs(clearance["minimum_distance"] - expected_m) < 1e-9
+    assert clearance["passed"] is True
+    assert all(abs(pair["distance"] - expected_m) < 1e-9 for pair in clearance["pairs"])
+
+
+def test_check_scene_clearance_metre_threshold_fails_small_gap():
+    """A 0.1 m threshold must fail a 0.0016 m gap (regression for unit mismatch)."""
+    cmds = _audit_cmds()
+    cmds.currentUnit.return_value = "m"
+    small_box = {"pCubeA": [0.0, 0.0, 0.0, 0.001, 0.001, 0.001], "pCubeB": [0.01, 0.01, 0.01, 0.011, 0.011, 0.011]}
+
+    def _ls(*args, **kwargs):
+        if kwargs.get("type") == "mesh":
+            return []
+        if args and str(args[0]) in small_box:
+            return [str(args[0])]
+        return []
+
+    def _bounds(node):
+        return small_box.get(str(node))
+
+    cmds.ls.side_effect = _ls
+    cmds.nodeType.return_value = "transform"
+    cmds.exactWorldBoundingBox.side_effect = _bounds
+    result = load_and_call(
+        "maya-scene-audit/scripts/check_scene_clearance.py",
+        cmds,
+        objects=["pCubeA", "pCubeB"],
+        min_distance=0.1,
+    )
+
+    assert result["success"] is True, result
+    clearance = result["context"]["clearance"]
+    assert clearance["passed"] is False
+    assert clearance["minimum_distance"] < 0.1  # ~0.0156 m < 0.1 m threshold
+
+
+def test_check_scene_clearance_dedup_aliases_and_rejects_single_object():
+    # Shape + transform aliases of one object plus a second object: dedup to 2.
+    ok = _clearance(objects=["pCube3", "pCube3Shape", "hero_mesh"], min_distance=1.0)
+    assert ok["success"] is True, ok
+    clearance = ok["context"]["clearance"]
+    assert clearance["pair_count"] == 1
+    assert clearance["objects"] == ["pCube3", "hero_mesh"]
+
+    # Two aliases of the same object only: must not vacuously pass with 0 pairs.
+    bad = _clearance(objects=["pCube3", "pCube3"], min_distance=1.0)
+    assert bad["success"] is False
+    assert bad["error"] == "objects must resolve to at least two distinct transforms"
+
+
+def test_skills_index_does_not_claim_audit_default_loaded():
+    from dcc_mcp_maya._skill_loader import MINIMAL_SKILLS
+
+    index = (ROOT / "src/dcc_mcp_maya/skills/SKILLS_INDEX.md").read_text(encoding="utf-8")
+    validation_row = next(line for line in index.splitlines() if "| `validation` |" in line)
+    assert "maya-scene-audit" in validation_row
+    assert "maya-scene-audit" not in MINIMAL_SKILLS
+    assert "partial" not in validation_row

@@ -40,8 +40,9 @@ they only query `maya.cmds` and never mutate the scene or write files.
 ## Groups
 
 - **audit** (`default_active: true`) — read-only `audit_scene` and
-  `check_scene_clearance`. Active in minimal mode so scene QA is available
-  without loading a write-capable skill.
+  `check_scene_clearance`. Active by default once the skill is loaded; the
+  skill itself is not in `MINIMAL_SKILLS`, so load it first with
+  `load_skill("maya-scene-audit")` before calling either tool.
 
 ## Tools
 
@@ -50,10 +51,14 @@ they only query `maya.cmds` and never mutate the scene or write files.
   shader, and overlapping world-space bounding-box pairs (parent/child
   pairs excluded). Returns explicit zero counts when the scene is clean.
 - `check_scene_clearance` — minimum world-space bounding-box distance
-  between named objects, with a pass/fail verdict against `min_distance`.
-  Distances use Maya's internal linear unit (centimetres); the scene's
-  displayed linear unit is returned for reference. Missing objects or
-  unavailable bounds produce an explicit error rather than a silent pass.
+  between distinct named objects, with a pass/fail verdict against
+  `min_distance`. **Both `min_distance` and all reported distances use the
+  scene's displayed linear unit** (queried via `currentUnit(linear=True)`,
+  defaulting to `cm`); Maya's `exactWorldBoundingBox` already returns values
+  in that unit, so values are compared directly without conversion. Object
+  aliases that resolve to the same transform are deduplicated and at least
+  two distinct transforms are required. Missing objects or unavailable bounds
+  produce an explicit error rather than a silent pass.
 
 Both tools accept `format="json"` (complete structured result) and
 `format="summary"` (compact human-readable counts). Findings and pair

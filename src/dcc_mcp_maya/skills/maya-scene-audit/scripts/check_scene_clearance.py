@@ -2,9 +2,14 @@
 
 Computes the minimum distance between the axis-aligned world-space bounding
 boxes of the named objects and reports pairs that fall below ``min_distance``.
-Distances are expressed in Maya's native internal unit (centimetres), matching
-``exactWorldBoundingBox``; the scene's displayed linear unit is returned for
-reference.  Never mutates the scene or writes files.
+
+Unit contract: Maya's ``exactWorldBoundingBox`` returns values in the scene's
+*displayed* linear unit (verified against a real Maya host: switching
+``currentUnit(linear='m')`` rescales the very same box from -0.5..0.5 to
+-0.005..0.005). ``min_distance`` and all reported distances therefore use that
+same displayed unit and are compared directly, so a caller reading a value in
+the Maya UI can pass it straight through. The unit name is returned for
+reference; never mutates the scene or writes files.
 """
 
 from __future__ import annotations
@@ -88,7 +93,7 @@ def _box_distance(a: Dict[str, List[float]], b: Dict[str, List[float]]) -> float
 
 def _scene_linear_unit(cmds: Any) -> str:
     unit, ok = _query(cmds, "currentUnit", query=True, linear=True)
-    return str(unit).strip().lower() if ok and unit else ""
+    return str(unit).strip().lower() if ok and unit else "cm"
 
 
 def check_scene_clearance(
@@ -96,7 +101,7 @@ def check_scene_clearance(
     min_distance: float,
     format: str = "json",
 ) -> dict:
-    """Assert a minimum world-space clearance between the given objects."""
+    """Assert a minimum world-space clearance between distinct objects."""
     if not isinstance(objects, list) or len(objects) < 2 or len(objects) > _MAX_OBJECTS:
         return skill_error("Invalid objects", "objects must be a list of 2 to {} names".format(_MAX_OBJECTS))
     if any(not isinstance(name, str) or not name for name in objects):
@@ -115,44 +120,48 @@ def check_scene_clearance(
         return skill_error("Maya not available", "maya.cmds could not be imported")
 
     try:
+        unit = _scene_linear_unit(cmds)
+
+        # Deduplicate by resolved transform so shape+transform aliases, repeated
+        # names, and long/short paths never create a self-comparison or a
+        # vacuous zero-pair pass.
         resolved: Dict[str, str] = {}
         missing: List[str] = []
         for name in objects:
             transform = _resolve_transform(cmds, name)
             if transform is None:
                 missing.append(name)
-            elif name not in resolved:
-                resolved[name] = transform
+            else:
+                resolved.setdefault(transform, name)
         if missing:
+            return skill_error("Objects not found", "missing_objects", missing_objects=missing)
+        if len(resolved) < 2:
             return skill_error(
-                "Objects not found",
-                "missing_objects",
-                missing_objects=missing,
+                "Need distinct objects",
+                "objects must resolve to at least two distinct transforms",
+                resolved_count=len(resolved),
             )
 
         bounds: Dict[str, Dict[str, List[float]]] = {}
         unavailable_bounds: List[str] = []
-        for name, transform in resolved.items():
+        for transform, name in resolved.items():
             box = _world_bounds(cmds, transform)
             if box is None:
                 unavailable_bounds.append(name)
             else:
-                bounds[name] = box
+                bounds[transform] = box
         if unavailable_bounds:
-            return skill_error(
-                "Clearance unavailable",
-                "bounds_unavailable",
-                objects=unavailable_bounds,
-            )
+            return skill_error("Clearance unavailable", "bounds_unavailable", objects=unavailable_bounds)
 
         pairs: List[Dict[str, Any]] = []
-        names = list(resolved)
-        for i, first in enumerate(names):
-            for second in names[i + 1 :]:
+        transforms = list(resolved)
+        for i, first in enumerate(transforms):
+            for second in transforms[i + 1 :]:
                 measured = _box_distance(bounds[first], bounds[second])
                 pairs.append(
                     {
-                        "objects": [first, second],
+                        "objects": [resolved[first], resolved[second]],
+                        "transforms": [first, second],
                         "distance": measured,
                         "required": distance,
                         "passes": measured >= distance,
@@ -160,19 +169,20 @@ def check_scene_clearance(
                 )
         violating = [pair for pair in pairs if not pair["passes"]]
         minimum = min((pair["distance"] for pair in pairs), default=None)
-        unit = _scene_linear_unit(cmds)
-        summary = "{} of {} pairs meet min_distance {} (minimum observed {})".format(
+        summary = "{} of {} pairs meet min_distance {} {} (minimum observed {} {})".format(
             len(pairs) - len(violating),
             len(pairs),
             distance,
+            unit,
             "n/a" if minimum is None else round(minimum, 6),
+            unit,
         )
         result: Dict[str, Any] = {
             "passed": not violating,
-            "objects": names,
+            "objects": [resolved[transform] for transform in transforms],
             "min_distance": distance,
             "linear_unit": unit,
-            "distance_unit": "cm (Maya internal)",
+            "distance_unit": unit,
             "pair_count": len(pairs),
             "violation_count": len(violating),
             "minimum_distance": minimum,

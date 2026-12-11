@@ -80,9 +80,10 @@ def _resolve_transforms(
 ) -> Tuple[List[str], List[str], bool]:
     """Return mesh transforms in scope, missing names, and truncation flag."""
     if object_names is not None:
+        # An explicit scope is authoritative: the discovery cap applies only
+        # to automatic scene-wide discovery, never to named objects.
         transforms: List[str] = []
         missing: List[str] = []
-        truncated = False
         for name in object_names:
             matches, ok = _query(cmds, "ls", name, long=True)
             if not ok or not isinstance(matches, (list, tuple)) or len(matches) != 1:
@@ -95,11 +96,8 @@ def _resolve_transforms(
                 if parents_ok and isinstance(parents, (list, tuple)) and parents:
                     node = str(parents[0])
             if node not in transforms:
-                if len(transforms) >= max_objects:
-                    truncated = True
-                    continue
                 transforms.append(node)
-        return transforms, missing, truncated
+        return transforms, missing, False
 
     meshes, ok = _query(cmds, "ls", type="mesh", long=True)
     if not ok or not isinstance(meshes, (list, tuple)):
@@ -139,10 +137,11 @@ def _shading_engines(cmds: Any, shape: str) -> Optional[List[str]]:
     return [str(engine) for engine in engines]
 
 
-def _shading_engine_has_material(cmds: Any, engine: str) -> bool:
+def _shading_engine_has_material(cmds: Any, engine: str) -> Optional[bool]:
+    """Tri-state: True/False when known, None when the query is unavailable."""
     shaders, ok = _query(cmds, "listConnections", engine + ".surfaceShader")
     if not ok:
-        return True  # query unavailable: do not report a false missing material
+        return None  # unknown: never report a healthy or unhealthy verdict
     return bool(shaders)
 
 
@@ -218,8 +217,14 @@ def _audit(cmds: Any, object_names: Optional[List[str]], max_objects: int, max_f
                 if engines is None:
                     material_query_ok = False
                     continue
-                if any(_shading_engine_has_material(cmds, engine) for engine in engines):
-                    has_material = True
+                for engine in engines:
+                    verdict = _shading_engine_has_material(cmds, engine)
+                    if verdict is None:
+                        material_query_ok = False
+                    elif verdict:
+                        has_material = True
+                        break
+                if has_material:
                     break
         else:
             material_query_ok = False
