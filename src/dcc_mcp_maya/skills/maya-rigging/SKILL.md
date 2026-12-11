@@ -134,6 +134,20 @@ applying guessed orientations. Report the convention used, what changed, the
 checks performed, and any remaining uncertainty. Keep orientation defects
 separate from pivot-placement, solver, and skin-weight problems.
 
+## Studio Rigging Standards & Architecture
+
+When building or auditing character/prop rigs (biped, quadruped, stylized Cuby/mascot, or mechanical props), follow the canonical 5-stage pipeline and studio standards in [references/rig-standards.md](references/rig-standards.md):
+
+- **Canonical build order (Archetype → Model → Skeleton → Skin → Controls)**:
+  1. **Classify archetype early** (`biped`, `quadruped`, `stylized_mascot`, `prop_mechanical`, `secondary_chain`) before creating joints.
+  2. **Model publish gate**: Keep published models (`<asset>_model.ma`) strictly free of joints, constraints, deformers, and history; publish rigs separately as `<asset>_rig.ma`.
+  3. **Skeleton first**: Place pivots, build the full joint hierarchy, orient LRAs, and verify articulation planes before skinning.
+  4. **Skin + joint-only deformation test**: Bind geometry (and front-of-chain blendShapes) to the verified skeleton, normalize weights, and stress-test deformation directly on joints before building controls.
+  5. **Controls derived from the skeleton**: Choose and build control curves, drivers, and space switches matched to the verified skeleton + archetype.
+- **Canonical naming & Outliner grouping**: `<asset>_<side>_<part>_<type>` under a single `<asset>_rig_grp` (`_geo_grp`, `_ctrl_grp`, `_jnt_grp`, `_deformer_grp`, `_misc_grp` with `inheritsTransform=0`).
+- **Display Layers & Selection Sets**: Always create standard Display Layers (`_geo_lyr`, `_ctrl_lyr`, `_faceCtrl_lyr`, `_jnt_lyr`, `_rigMisc_lyr`) and animator Selection Sets (`_allCtrls_set`, `_bodyCtrls_set`, `_faceCtrls_set`) so curves, geometry, joints, and helpers toggle in one click.
+- **Zero-out offsets & QC**: Every control sits inside an `_off` group with zeroed rest `T/R`; verify neutral reset, global scale (`0.5×`/`2.0×`), and a posed viewport capture before handoff.
+
 ## Optional Frameworks
 
 Use `detect_rig_frameworks` before relying on optional packages such as mGear,
