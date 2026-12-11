@@ -1,0 +1,119 @@
+tools:
+- name: audit_scene
+  description: Read-only whole-scene health audit. Reports default Maya names, mesh objects
+    with no material, and overlapping world-space bounding-box pairs (parent/child pairs
+    excluded). Returns explicit zero counts for a clean scene; output is bounded and truncated
+    with a flag. Never mutates the scene or writes files.
+  execution: sync
+  affinity: main
+  source_file: scripts/audit_scene.py
+  annotations:
+    read_only_hint: true
+    destructive_hint: false
+    idempotent_hint: true
+    open_world_hint: false
+  group: audit
+  read_only: true
+  destructive: false
+  idempotent: true
+  input_schema:
+    type: object
+    additionalProperties: false
+    properties:
+      object_names:
+        type: array
+        minItems: 1
+        maxItems: 256
+        items:
+          type: string
+          minLength: 1
+        description: Optional bounded scope. Defaults to all mesh transforms in the scene.
+      max_objects:
+        type: integer
+        minimum: 1
+        maximum: 512
+        default: 256
+        description: Maximum number of mesh transforms discovered when object_names is omitted.
+      max_findings:
+        type: integer
+        minimum: 1
+        maximum: 512
+        default: 128
+        description: Maximum number of individual findings returned before truncation.
+      format:
+        type: string
+        enum:
+        - json
+        - summary
+        default: json
+        description: Complete structured result or a compact human-readable summary.
+  output_schema:
+    type: object
+    additionalProperties: true
+    required:
+    - success
+    properties:
+      success:
+        type: boolean
+      message:
+        type: string
+      context:
+        type: object
+- name: check_scene_clearance
+  description: Read-only world-space clearance assertion. Computes the minimum bounding-box
+    distance between distinct objects and reports pairs below min_distance. Both min_distance
+    and reported distances use the scene displayed linear unit, which is also the unit of
+    exactWorldBoundingBox values, so they are compared directly. Object aliases resolving to
+    the same transform are deduplicated; missing objects, fewer than two distinct objects, or
+    unavailable bounds return an explicit error.
+  execution: sync
+  affinity: main
+  source_file: scripts/check_scene_clearance.py
+  annotations:
+    read_only_hint: true
+    destructive_hint: false
+    idempotent_hint: true
+    open_world_hint: false
+  group: audit
+  read_only: true
+  destructive: false
+  idempotent: true
+  input_schema:
+    type: object
+    additionalProperties: false
+    required:
+    - objects
+    - min_distance
+    properties:
+      objects:
+        type: array
+        minItems: 2
+        maxItems: 256
+        items:
+          type: string
+          minLength: 1
+        description: Two or more object names to compare pairwise.
+      min_distance:
+        type: number
+        minimum: 0
+        description: Required minimum world-space distance in the scene displayed linear unit
+          (queried via currentUnit(linear=True), default cm).
+      format:
+        type: string
+        enum:
+        - json
+        - summary
+        default: json
+        description: Complete structured result or a compact human-readable summary.
+  output_schema:
+    type: object
+    additionalProperties: true
+    required:
+    - success
+    properties:
+      success:
+        type: boolean
+      message:
+        type: string
+      context:
+        type: object
