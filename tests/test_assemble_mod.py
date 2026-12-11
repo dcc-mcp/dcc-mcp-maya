@@ -589,6 +589,7 @@ class TestPackagingInstallers:
         )
         (module / "scripts").mkdir()
         (module / "scripts" / "userSetup.py").write_text("# dcc_mcp_maya test fixture\n", encoding="utf-8")
+        shutil.copy2(PROJECT_ROOT / "packaging" / "manage_user_setup.py", module / "scripts" / "manage_user_setup.py")
         home = tmp_path / "home"
         env = dict(os.environ, HOME=str(home), OSTYPE=ostype)
         subprocess.run([shutil.which("bash"), str(module / "install.sh")], env=env, check=True, capture_output=True)
