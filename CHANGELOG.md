@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.9.49](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.48...v0.9.49) (2026-12-11)
+
+
+### Features
+
+* add read-only scene health audit and clearance tools ([95b09eb](https://github.com/dcc-mcp/dcc-mcp-maya/commit/95b09eb897f42de949a5461a0836d81ce06ca041))
+* add read-only scene health audit and clearance tools ([cfcf8fb](https://github.com/dcc-mcp/dcc-mcp-maya/commit/cfcf8fbf14af3f01f32b35443ba2bc3a1c2d5704))
+
+
+### Bug Fixes
+
+* close scene-audit review findings on instances and aliases ([950fc24](https://github.com/dcc-mcp/dcc-mcp-maya/commit/950fc2483d7be39808c860f6b9f8b6da71f3f449))
+* harden scene audit findings and clearance unit semantics ([363b0b1](https://github.com/dcc-mcp/dcc-mcp-maya/commit/363b0b1e921798175c88c5005f0fc99cfc1479cd))
+* **packaging:** address managed hook review findings ([a9133ef](https://github.com/dcc-mcp/dcc-mcp-maya/commit/a9133ef92edace71d93058807142113e79811012))
+* **packaging:** refresh managed userSetup hook on portable upgrades ([b78b196](https://github.com/dcc-mcp/dcc-mcp-maya/commit/b78b196120618c54d21802880960dc55a2ae3026))
+* **packaging:** refresh managed userSetup hook on portable upgrades ([dd0c9a7](https://github.com/dcc-mcp/dcc-mcp-maya/commit/dd0c9a720bca81b9c751af2fa73d5718573ed7a7))
+* shorten clearance tool description to fit size budget ([935f46a](https://github.com/dcc-mcp/dcc-mcp-maya/commit/935f46a23e66d71062d0e0e981f942eb5c436272))
+
 ## [0.9.48](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.47...v0.9.48) (2026-12-10)
 
 
