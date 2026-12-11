@@ -71,16 +71,25 @@ if defined HOOK_PY (
     )
 ) else (
     REM -- No mayapy found: try the py launcher, then python on PATH. --
-    py -3 "%HOOK_MANAGER%" --packaged "%PACKAGED_HOOK%" --dest "%USERSETUP_DEST%" >nul 2>&1
+    REM    Check availability first so a helper failure is never mistaken for
+    REM    a missing interpreter and its diagnostic is preserved.
+    where py >nul 2>&1
     if not errorlevel 1 (
-        echo  Refreshed managed userSetup hook - user lines preserved.
+        py -3 "%HOOK_MANAGER%" --packaged "%PACKAGED_HOOK%" --dest "%USERSETUP_DEST%"
+        if errorlevel 1 (
+            echo  ERROR: Failed to deploy userSetup.py via the py launcher.
+            exit /b 1
+        )
     ) else (
-        python "%HOOK_MANAGER%" --packaged "%PACKAGED_HOOK%" --dest "%USERSETUP_DEST%" >nul 2>&1
-        if not errorlevel 1 (
-            echo  Refreshed managed userSetup hook - user lines preserved.
-        ) else (
+        where python >nul 2>&1
+        if errorlevel 1 (
             echo  ERROR: No Python interpreter found to deploy userSetup.py.
             echo  Install Python 3 or run mayapy manually.
+            exit /b 1
+        )
+        python "%HOOK_MANAGER%" --packaged "%PACKAGED_HOOK%" --dest "%USERSETUP_DEST%"
+        if errorlevel 1 (
+            echo  ERROR: Failed to deploy userSetup.py via python.
             exit /b 1
         )
     )

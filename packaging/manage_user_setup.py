@@ -10,9 +10,9 @@ producing bootstrap failures in Maya batch sessions.
 
 This helper wraps the packaged hook in a pair of stable markers and replaces
 only that marked region.  Everything else in ``userSetup.py`` (operator code,
-other tools' hooks) keeps its content.  An unmarked legacy hook from an older
-portable ZIP is also recognised and replaced, again keeping the lines the
-operator appended after it.
+other tools' hooks) keeps its bytes exactly.  An unmarked legacy hook from an
+older portable ZIP is also recognised and replaced, again keeping the lines
+the operator appended after it.
 
 Kept dependency-free and Python 3.7 compatible: it is executed by whatever
 interpreter the portable installer can find (Python 3, the ``py`` launcher, or
@@ -31,11 +31,19 @@ BEGIN = "# >>> dcc-mcp-maya portable hook >>>"
 END = "# <<< dcc-mcp-maya portable hook <<<"
 
 # Anchor lines of the unmarked hooks shipped in portable ZIPs before markers
-# were introduced (0.9.47 and 0.9.48).  The legacy hook spans the module
+# were introduced (0.9.47 and 0.48).  The legacy hook spans the module
 # docstring through the final module-level terminal call; operator lines were
 # appended after it by the old installer.
 LEGACY_FIRST = '"""Maya userSetup.py -- auto-load the receipted dcc-mcp-maya module."""'
 LEGACY_TERMINAL_RE = re.compile(r"^[ \t]+_retire_if_terminal\(finished=False\)[ \t]*$", re.MULTILINE)
+# ``from __future__`` has to stay at the top of a module.  When the hook is
+# appended after operator code it must be dropped; the hook uses no Python
+# 3.7-incompatible annotation syntax, so this is safe.
+FUTURE_IMPORT_RE = re.compile(r"^[ \t]*from[ \t]+__future__[ \t]+import[ \t]+[^\n#]*\n?", re.MULTILINE)
+
+
+class MarkerError(ValueError):
+    """Raised when marker lines are incomplete or nested."""
 
 
 def _read(path):
@@ -47,80 +55,117 @@ def _read(path):
     return raw.decode("utf-8")
 
 
-def _newline_for(text):
-    return "\r\n" if "\r\n" in text else "\n"
+def _splitlines_keepends(text):
+    """Split into lines, keeping each line's original terminator."""
+    return text.splitlines(keepends=True)
 
 
-def _as_lines(text):
-    """Split into logical lines without keeping line terminators."""
-    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+def _line_content(line):
+    """Return a line's text without its terminator."""
+    return line.rstrip("\r\n")
+
+
+def _marker_positions(lines):
+    """Return (begin_indices, end_indices) for marker lines."""
+    begins = [i for i, line in enumerate(lines) if _line_content(line).strip() == BEGIN]
+    ends = [i for i, line in enumerate(lines) if _line_content(line).strip() == END]
+    return begins, ends
+
+
+def _validate_markers(lines):
+    """Reject incomplete or nested marker pairs before any write.
+
+    A single BEGIN with a later END, or an END before its BEGIN, makes a
+    future update pair unrelated markers and delete operator code in between.
+    Refuse to touch such a file instead of compounding the damage.
+    """
+    begins, ends = _marker_positions(lines)
+    if not begins and not ends:
+        return
+    if len(begins) != 1 or len(ends) != 1 or begins[0] >= ends[0]:
+        raise MarkerError("userSetup.py has incomplete or nested managed-hook markers")
 
 
 def _strip_existing_markers(hook_text):
     """Drop marker lines already present in a packaged hook (defensive)."""
-    kept = [line for line in _as_lines(hook_text) if line.strip() not in (BEGIN, END)]
-    return "\n".join(kept)
+    kept = [line for line in _splitlines_keepends(hook_text) if _line_content(line).strip() not in (BEGIN, END)]
+    return "".join(kept)
 
 
-def managed_block(packaged_hook):
-    """Return the packaged hook wrapped in stable managed markers."""
-    hook = _strip_existing_markers(packaged_hook).strip("\n")
-    lines = [BEGIN] + (hook.split("\n") if hook else []) + [END]
-    return "\n".join(lines)
+def managed_block(packaged_hook, *, append_after_code=False):
+    """Return the packaged hook wrapped in stable managed markers.
+
+    ``append_after_code`` drops ``from __future__`` imports: they are only
+    legal at the start of a module, and this block is being inserted after
+    operator statements.
+    """
+    hook = _strip_existing_markers(packaged_hook)
+    if append_after_code:
+        hook = FUTURE_IMPORT_RE.sub("", hook)
+    hook = hook.strip("\n")
+    body = _splitlines_keepends(hook) if hook else []
+    if body and not _line_content(body[-1]).endswith("\n"):  # pragma: no cover - defensive
+        body[-1] = _line_content(body[-1]) + "\n"
+    return [BEGIN + "\n"] + body + [END + "\n"]
 
 
-def _replace_marked(lines, block):
-    """Replace an existing marked block in-place. Return True on success."""
-    try:
-        start = next(i for i, line in enumerate(lines) if line.strip() == BEGIN)
-        end = next(i for i, line in enumerate(lines[start + 1 :], start + 1) if line.strip() == END)
-    except StopIteration:
-        return False
-    lines[start : end + 1] = block.split("\n")
-    return True
+def _prefix_suffix(lines, start, end):
+    """Preserve the exact bytes before and after the replaced region."""
+    return lines[:start], lines[end:]
 
 
-def _replace_legacy(lines, block):
-    """Replace an unmarked legacy hook, preserving lines appended by the user."""
-    start = next((i for i, line in enumerate(lines) if line.strip() == LEGACY_FIRST), None)
-    if start is None:
-        return False
-    terminal = None
-    joined = "\n".join(lines)
-    for match in LEGACY_TERMINAL_RE.finditer(joined):
-        line_index = joined.count("\n", 0, match.start())
-        if line_index >= start:
-            terminal = line_index
-    if terminal is None:
-        # A truncated or hand-edited legacy hook has no recognisable end; do
-        # not guess where operator code begins.
-        return False
-    lines[start : terminal + 1] = block.split("\n")
-    return True
+def _adopt_newlines(block, text):
+    """Match the managed block's line endings to the installed file's style.
+
+    The prefix and suffix are kept byte-for-byte; only the newly generated
+    block follows the file's dominant convention so the result is consistent.
+    """
+    if "\r\n" in text and "\n" not in text.replace("\r\n", ""):
+        return [line.replace("\n", "\r\n") for line in block]
+    return block
 
 
 def render_user_setup(current, packaged_hook):
     """Return installed hook content with only the managed block refreshed.
 
-    Operator lines outside the managed (or legacy) region keep their content;
-    CRLF files stay CRLF.  The result always ends with a newline.
+    Bytes outside the managed (or legacy) region are preserved exactly,
+    including each line's terminator and trailing blank lines.  A file with
+    no recognised adapter content gets the block appended; in that case the
+    shipped ``from __future__`` import is dropped so the result compiles.
     """
-    newline = _newline_for(current or packaged_hook)
-    lines = _as_lines(current) if current else []
-    block = managed_block(packaged_hook)
+    lines = _splitlines_keepends(current) if current else []
+    _validate_markers(lines)  # fail closed on incomplete/nested markers
 
-    if not _replace_marked(lines, block) and not _replace_legacy(lines, block):
-        # No recognised adapter content: append after the operator's code
-        # rather than overwriting anything.
-        while lines and not lines[-1].strip():
-            lines.pop()
-        if lines:
-            lines.append("")
-        lines.extend(block.split("\n"))
+    begins, ends = _marker_positions(lines)
+    if begins and ends:
+        block = _adopt_newlines(managed_block(packaged_hook), current)
+        prefix, suffix = _prefix_suffix(lines, begins[0], ends[0] + 1)
+        return "".join(prefix + block + suffix)
 
-    text = "\n".join(lines).rstrip("\r\n") + "\n"
-    # Emit in the file's dominant style so a second run compares byte-equal.
-    return text.replace("\n", newline) if newline == "\r\n" else text
+    # Legacy hook: replace only its region, keeping the operator's prefix and
+    # suffix byte for byte (the shipped future import is legal at the start).
+    legacy_start = next(
+        (i for i, line in enumerate(lines) if _line_content(line).strip() == LEGACY_FIRST),
+        None,
+    )
+    if legacy_start is not None:
+        joined = "\n".join(_line_content(line) for line in lines)
+        terminal = None
+        for match in LEGACY_TERMINAL_RE.finditer(joined):
+            line_index = joined.count("\n", 0, match.start())
+            if line_index >= legacy_start:
+                terminal = line_index
+        if terminal is not None:
+            block = _adopt_newlines(managed_block(packaged_hook), current)
+            prefix, suffix = _prefix_suffix(lines, legacy_start, terminal + 1)
+            return "".join(prefix + block + suffix)
+
+    # No recognised adapter content: append the block after operator code.
+    block = _adopt_newlines(managed_block(packaged_hook, append_after_code=True), current)
+    if lines and not any(_line_content(line).strip() for line in lines):
+        # A blank-only file: replace it rather than burying the hook in blanks.
+        return "".join(block)
+    return "".join(lines + block)
 
 
 def _atomic_write(path, content):
@@ -161,7 +206,12 @@ def main(argv=None):
             print("ERROR: cannot read installed userSetup.py: %s" % exc, file=sys.stderr)
             return 2
 
-    rendered = render_user_setup(current, packaged_hook)
+    try:
+        rendered = render_user_setup(current, packaged_hook)
+    except MarkerError as exc:
+        print("ERROR: %s" % exc, file=sys.stderr)
+        return 2
+
     if rendered == current:
         print("  userSetup.py hook already current; nothing to do.")
         return 0

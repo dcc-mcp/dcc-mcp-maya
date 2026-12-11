@@ -59,6 +59,7 @@ HOOK_PY=""
 for candidate in /Applications/Autodesk/maya2026/Maya.app/Contents/bin/mayapy \
                  /Applications/Autodesk/maya2025/Maya.app/Contents/bin/mayapy \
                  /Applications/Autodesk/maya2024/Maya.app/Contents/bin/mayapy \
+                 /Applications/Autodesk/maya2023/Maya.app/Contents/bin/mayapy \
                  python3 python; do
     if command -v "$candidate" >/dev/null 2>&1; then
         HOOK_PY="$candidate"

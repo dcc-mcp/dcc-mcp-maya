@@ -643,6 +643,16 @@ class TestPackagingInstallers:
         assert 'packaging_dir / "manage_user_setup.py"' in source
         assert 'module_dir / "scripts" / "manage_user_setup.py"' in source
 
+    def test_windows_installer_keeps_helper_diagnostics(self):
+        """Helper failures must not be hidden or reported as missing Python."""
+        installer = (PROJECT_ROOT / "packaging" / "install.bat").read_text(encoding="utf-8")
+
+        # Interpreter availability is probed separately before running the
+        # helper, so its stdout/stderr stay visible on real deployment errors.
+        assert "where py >nul 2>&1" in installer
+        assert "where python >nul 2>&1" in installer
+        assert '--dest "%USERSETUP_DEST%" >nul' not in installer
+
 
 def _setup_project(tmp_path: Path, core_version: str = "0.15.0", core_upper: str = "0.21.0") -> Path:
     project = tmp_path / "project"

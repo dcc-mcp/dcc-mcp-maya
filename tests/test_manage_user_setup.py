@@ -144,3 +144,48 @@ def test_shipped_hook_wraps_cleanly(hook):
     assert rendered.count(manager.END) == 1
     assert '"""Maya userSetup.py' in rendered
     assert "_retire_if_terminal(finished=False)" in rendered
+
+
+class TestReviewRegressions:
+    """Guards for exact-head review findings on the managed hook updater."""
+
+    def test_append_after_operator_code_compiles(self):
+        """A future import must never land after operator statements."""
+        shipped = (PROJECT_ROOT / "maya" / "userSetup.py").read_text(encoding="utf-8")
+        rendered = manager.render_user_setup(
+            "import os\n# dcc_mcp_maya manual integration\nUSER_SETTING = True\n", shipped
+        )
+        compile(rendered, "userSetup.py", "exec")  # raises SyntaxError on regression
+        assert "from __future__ import annotations" not in rendered
+
+    @pytest.mark.parametrize(
+        "broken",
+        [
+            "# >>> dcc-mcp-maya portable hook >>>\n# operator code, no END\n",
+            "# <<< dcc-mcp-maya portable hook <<<\n# orphan END\n",
+            "# >>> dcc-mcp-maya portable hook >>>\n# >>> dcc-mcp-maya portable hook >>>\n",
+        ],
+    )
+    def test_incomplete_or_nested_markers_are_rejected(self, broken):
+        with pytest.raises(manager.MarkerError):
+            manager.render_user_setup(broken, 'HOOK = "v2"\n')
+
+    def test_suffix_bytes_preserved_exactly(self):
+        """Trailing blank lines after the managed block must survive a refresh."""
+        suffix = "# operator suffix\n\n\n"
+        installed = manager.render_user_setup("", 'HOOK = "v1"\n') + suffix
+        result = manager.render_user_setup(installed, 'HOOK = "v2"\n')
+        assert result.endswith(suffix)
+        assert result.count(manager.BEGIN) == 1
+
+    def test_crlf_file_keeps_crlf_in_managed_block(self):
+        installed = "# operator\r\n" + manager.BEGIN + "\r\n" + 'HOOK = "v1"\r\n' + manager.END + "\r\n"
+        result = manager.render_user_setup(installed, 'HOOK = "v2"\n')
+        assert "\n" not in result.replace("\r\n", "")
+        assert result.startswith("# operator\r\n")
+
+
+def test_install_shell_probes_maya_2023_mayapy():
+    """Maya 2023 is a supported macOS host and must get a mayapy probe."""
+    installer = (PROJECT_ROOT / "packaging" / "install.sh").read_text(encoding="utf-8")
+    assert "/Applications/Autodesk/maya2023/Maya.app/Contents/bin/mayapy" in installer
