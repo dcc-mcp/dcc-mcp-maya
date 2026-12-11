@@ -12,6 +12,18 @@ Autodesk Maya 的 [DCC Model Context Protocol](https://github.com/dcc-mcp/dcc-mc
 
 ## Showcase
 
+### 标准 5 阶段角色绑定演示（使用 StageCut 录制）
+
+[![使用 StageCut 录制的 Maya 角色逐部位绑定演示](docs/images/maya-voxy-rig-showcase-thumb.png)](docs/images/maya-voxy-rig-showcase.mp4)
+
+[**▶ 观看 Maya 绑定能力演示 MP4（1280×720，30 fps，24 秒）**](docs/images/maya-voxy-rig-showcase.mp4)
+
+- **绑定规范**：遵循 `maya-rigging` 标准 5 阶段生产流程（*体型归类 → 模型验收门禁 → 完整骨骼与轴向 → 蒙皮与纯骨骼形变验证 → 骨架驱动控制器*），全程零 `nonLinear` 变形器，内置 6 个彩色显示层（Display Layers）与 5 个控制器选择集（Selection Sets）。
+- **逐部位验收**：按身体部位依次隔离验证全局缩放/转台、Root/COG、脊柱与体积守恒挤压弯曲、四肢 `FollowBody` 空间切换与脚部 Roll/Bank、眼球 Aim 与前置面部 BlendShapes、配饰/FK 披风链以及动作片段。
+- **视频制作**：全程通过 **[StageCut](https://github.com/dcc-mcp/stagecut)** 录制、高亮标注通道盒、柔和毛玻璃打码并渲染为 30 fps H.264 MP4（顶部独立分段章节条与软件画面零遮挡）。
+
+### ZBrush → Maya 联调
+
 ![从 ZBrush 导入 Maya 并在视口中取景的 500 万面 Fantasy Dragon](docs/images/zbrush-maya-fantasy-dragon-showcase.png)
 
 这是 Maya 2026 中真实的类型化 ZBrush→Maya 联调证据：导入独立 Namespace 后严格核对 **2,499,970 个顶点 / 5,000,000 个面**，再保存场景。Fantasy Dragon 模型由 [Artec 3D](https://www.artec3d.com/3d-models/fantasy-dragon) 提供，按 CC BY 4.0 使用；本仓库不包含源模型。查看[完整流程和可复制提示词](https://dcc-mcp.github.io/showcase#zbrush-maya-roundtrip)。
