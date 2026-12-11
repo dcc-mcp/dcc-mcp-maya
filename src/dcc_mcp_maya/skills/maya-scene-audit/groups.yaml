@@ -1,0 +1,7 @@
+groups:
+- name: audit
+  description: Read-only whole-scene health audit and spatial clearance assertion
+  default_active: true
+  tools:
+  - audit_scene
+  - check_scene_clearance
