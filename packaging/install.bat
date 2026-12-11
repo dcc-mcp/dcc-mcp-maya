@@ -48,17 +48,41 @@ REM -- Deploy userSetup.py --
 set "SCRIPTS_DEST=%USERPROFILE%\Documents\maya\scripts"
 if not exist "%SCRIPTS_DEST%" mkdir "%SCRIPTS_DEST%"
 
-if not exist "%SCRIPTS_DEST%\userSetup.py" (
-    copy /y "%MODULE_DIR%\scripts\userSetup.py" "%SCRIPTS_DEST%\userSetup.py" >nul
-    echo  Deployed userSetup.py
-) else (
-    findstr /c:"dcc_mcp_maya" "%SCRIPTS_DEST%\userSetup.py" >nul 2>&1
+set "USERSETUP_DEST=%SCRIPTS_DEST%\userSetup.py"
+set "PACKAGED_HOOK=%MODULE_DIR%\scripts\userSetup.py"
+set "HOOK_MANAGER=%MODULE_DIR%\scripts\manage_user_setup.py"
+
+REM -- Locate a Python interpreter to run the managed-hook updater. --
+REM    Maya's bundled mayapy is preferred: every host that can run this
+REM    adapter already has it, so an in-place upgrade never depends on a
+REM    separate Python being on PATH.
+set "HOOK_PY="
+if exist "%ProgramFiles%\Autodesk\Maya2026\bin\mayapy.exe" set "HOOK_PY=%ProgramFiles%\Autodesk\Maya2026\bin\mayapy.exe"
+if exist "%ProgramFiles%\Autodesk\Maya2025\bin\mayapy.exe" set "HOOK_PY=%ProgramFiles%\Autodesk\Maya2025\bin\mayapy.exe"
+if exist "%ProgramFiles%\Autodesk\Maya2024\bin\mayapy.exe" set "HOOK_PY=%ProgramFiles%\Autodesk\Maya2024\bin\mayapy.exe"
+if exist "%ProgramFiles%\Autodesk\Maya2023\bin\mayapy.exe" set "HOOK_PY=%ProgramFiles%\Autodesk\Maya2023\bin\mayapy.exe"
+if exist "%ProgramFiles%\Autodesk\Maya2022\bin\mayapy.exe" set "HOOK_PY=%ProgramFiles%\Autodesk\Maya2022\bin\mayapy.exe"
+
+if defined HOOK_PY (
+    "%HOOK_PY%" "%HOOK_MANAGER%" --packaged "%PACKAGED_HOOK%" --dest "%USERSETUP_DEST%"
     if errorlevel 1 (
-        echo. >> "%SCRIPTS_DEST%\userSetup.py"
-        type "%MODULE_DIR%\scripts\userSetup.py" >> "%SCRIPTS_DEST%\userSetup.py"
-        echo  Appended to existing userSetup.py
+        echo  ERROR: Failed to deploy userSetup.py via mayapy.
+        exit /b 1
+    )
+) else (
+    REM -- No mayapy found: try the py launcher, then python on PATH. --
+    py -3 "%HOOK_MANAGER%" --packaged "%PACKAGED_HOOK%" --dest "%USERSETUP_DEST%" >nul 2>&1
+    if not errorlevel 1 (
+        echo  Refreshed managed userSetup hook - user lines preserved.
     ) else (
-        echo  userSetup.py already configured, skipping.
+        python "%HOOK_MANAGER%" --packaged "%PACKAGED_HOOK%" --dest "%USERSETUP_DEST%" >nul 2>&1
+        if not errorlevel 1 (
+            echo  Refreshed managed userSetup hook - user lines preserved.
+        ) else (
+            echo  ERROR: No Python interpreter found to deploy userSetup.py.
+            echo  Install Python 3 or run mayapy manually.
+            exit /b 1
+        )
     )
 )
 

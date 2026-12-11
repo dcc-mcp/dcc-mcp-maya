@@ -613,6 +613,26 @@ class TestPackagingInstallers:
         assert 'set "LEGACY_MOD_FILE=%MOD_DEST%\\dcc-mcp-maya.mod"' in installer
         assert 'del /q "%LEGACY_MOD_FILE%"' in installer
 
+    def test_installers_delegate_hook_refresh_to_managed_helper(self):
+        """In-place upgrades must refresh the hook, not skip on any match."""
+        windows = (PROJECT_ROOT / "packaging" / "install.bat").read_text(encoding="utf-8")
+        unix = (PROJECT_ROOT / "packaging" / "install.sh").read_text(encoding="utf-8")
+
+        for installer in (windows, unix):
+            assert "manage_user_setup.py" in installer
+            assert "--packaged" in installer
+            assert "--dest" in installer
+            # The old substring check that made upgrades skip unconditionally
+            # must be gone from both installers.
+            assert "already configured, skipping" not in installer
+
+    def test_portable_assembly_includes_hook_manager(self):
+        """The managed helper must ship in the portable ZIP's scripts dir."""
+        source = (ASSEMBLE_MOD).read_text(encoding="utf-8")
+
+        assert 'packaging_dir / "manage_user_setup.py"' in source
+        assert 'module_dir / "scripts" / "manage_user_setup.py"' in source
+
 
 def _setup_project(tmp_path: Path, core_version: str = "0.15.0", core_upper: str = "0.21.0") -> Path:
     project = tmp_path / "project"
@@ -636,6 +656,7 @@ def _setup_project(tmp_path: Path, core_version: str = "0.15.0", core_upper: str
     (pkg_dir / "uninstall.bat").write_text("@echo uninstall", encoding="utf-8")
     (pkg_dir / "install.sh").write_text("#!/bin/bash\necho install", encoding="utf-8")
     (pkg_dir / "uninstall.sh").write_text("#!/bin/bash\necho uninstall", encoding="utf-8")
+    (pkg_dir / "manage_user_setup.py").write_text("# helper\n", encoding="utf-8")
     (pkg_dir / "README.txt").write_text("Readme", encoding="utf-8")
     (pkg_dir / "README-pipeline.txt").write_text("Pipeline Readme", encoding="utf-8")
 
