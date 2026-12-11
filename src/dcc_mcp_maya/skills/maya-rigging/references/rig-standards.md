@@ -1,7 +1,7 @@
 # Maya Character & Prop Rigging Standards (`maya-rigging`)
 
 Production conventions for building clean, animator-friendly, pipeline-portable
-Maya rigs (biped, quadruped, stylized mascot / Cuby-style, and prop rigs).
+Maya rigs (biped, quadruped, stylized mascot, and prop rigs).
 
 ---
 
@@ -46,7 +46,7 @@ Why this order matters (production rigging rule):
 |---|---|---|---|
 | `biped` | Pelvis/root → spine/neck/head, clavicle + 3-joint arms/legs, hand/foot roll pivots | Smooth skin + corrective blendShapes (shoulders/hips/elbows) | IK/FK switchable limbs, reverse-foot roll, spine FK+IK/ribbon, head/eye space switches |
 | `quadruped` | Pelvis → spine/neck/head/tail, scapula + 4-joint hindlegs (hock) & forelegs | Smooth skin + muscle/sliding correctives | Quadruped IK (spring/RP+hock), paw roll, spine/chest independent controls, tail FK/IK |
-| `stylized_mascot` (Cuby / Voxy) | Root → hip/mid/top spine, floating/compact limbs, rigid acc joints, FK cloth chain | Shared body+face spine weights + front-of-chain face blendShapes (zero nonLinear) | Ground-pivot squash/bend, squash-compensated rigid spaces, paw/foot `FollowBody`, eye-aim & expression sliders |
+| `stylized_mascot` | Root → hip/mid/top spine, floating/compact limbs, rigid acc joints, FK cloth chain | Shared body+face spine weights + front-of-chain face blendShapes (zero nonLinear) | Ground-pivot squash/bend, squash-compensated rigid spaces, paw/foot `FollowBody`, eye-aim & expression sliders |
 | `prop_mechanical` | Hinge/slider/turret pivot joints aligned to mechanical axes | Rigid skin (1.0 weight per part) or direct matrix-driven transforms | Axis-locked single-DOF controls, driven keys for linkages/pistons, global scale root |
 | `secondary_chain` (cloth / hair / tail / wing) | 3–8 joint FK chain rooted on parent attachment edge | Smooth segment weights along chain length | FK chain controls (optional spring/pendulum bake for deterministic engine export) |
 
@@ -166,7 +166,7 @@ Always ship standard Maya **Display Layers** (`displayLayer`) and **Selection Se
 
 ---
 
-## 6. Stylized Character Rig Pattern (Cuby / Mascot Reference)
+## 6. Stylized Character & Mascot Rig Pattern
 
 For compact stylized characters (rounded cubes, mochi blobs, desktop mascots). This is the
 v2 pattern; v1 (nonLinear squash/bend on body+face only) failed the stress test because
@@ -190,7 +190,7 @@ rigid props, paws and cloth did not follow the deformed body.
    pupils, catchlights, mouth, blush) to `hip/mid/top` with the same weight function of
    rest height (smoothstep plateaus: hip `h<0.16`, mid `0.42-0.58`, top `h>0.84`). The face
    then deforms exactly like the surface under it — no sliding when the body bends/twists.
-6. **Face expressions as front-of-chain blendShapes** (Cuby `BS_Eye_*` style): author
+6. **Face expressions as front-of-chain blendShapes** (`BS_Eye_*` / `BS_Mouth_*` naming): author
    targets in rest space (blink, happy arc, angry/sad tilt, wide, look ±x/±y, mouth
    open/wide/smile), `blendShape -foc`, then skin. Drive weights directly from control
    attributes / clamped eye-aim nodes. BlendShapes export to engines as morph targets.
@@ -243,7 +243,7 @@ Validate skinning, deformers, secondary cloth, and VFX props by saving separate,
 
 ## 9. Standard Part-by-Part Rig Demo Beat Sheet & StageCut Recording
 
-For a studio-standard rig showcase (modeled on classic character rig demos such as the Cuby Rig reel `vimeo.com/213143114`), isolate and demonstrate **every control group in anatomical order**, returning cleanly to neutral after each part before showing full animation clips:
+For a studio-standard rig showcase, isolate and demonstrate **every controllable key part and subsystem in anatomical order**, returning cleanly to neutral after each part before showing full animation clips:
 
 | Order | Control Group | What Must Be Shown |
 |---|---|---|

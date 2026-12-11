@@ -136,7 +136,7 @@ separate from pivot-placement, solver, and skin-weight problems.
 
 ## Studio Rigging Standards & Architecture
 
-When building or auditing character/prop rigs (biped, quadruped, stylized Cuby/mascot, or mechanical props), follow the canonical 5-stage pipeline and studio standards in [references/rig-standards.md](references/rig-standards.md):
+When building or auditing character/prop rigs (biped, quadruped, stylized mascot, or mechanical props), follow the canonical 5-stage pipeline and studio standards in [references/rig-standards.md](references/rig-standards.md):
 
 - **Canonical build order (Archetype → Model → Skeleton → Skin → Controls)**:
   1. **Classify archetype early** (`biped`, `quadruped`, `stylized_mascot`, `prop_mechanical`, `secondary_chain`) before creating joints.
