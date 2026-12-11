@@ -56,11 +56,13 @@ The exact same 5-stage contract applies across DCC hosts:
 
 | Stage | Maya | Blender | 3ds Max | Houdini (KineFX) |
 |---|---|---|---|---|
-| **0. Archetype** | Spec / module preset | Rigify metarig / spec | CAT / Biped / spec | KineFX rig template |
+| **0. Archetype** | Spec / ADV FitSkeleton / mGear Guide | Built-in **Rigify** metarig / CloudRig / Auto-Rig Pro | CAT / Biped / spec | KineFX / APEX rig template |
 | **1. Model Gate** | `_model.ma`, frozen TRS, no history | Applied Scale/Rot, clean meshes | Reset XForm, collapsed stack | Clean rest geo (`rest` attrib) |
-| **2. Skeleton** | `joint` hierarchy + `jointOrient` LRA check | `Armature` Edit Mode + Bone Roll check | Bones / Helpers + Axis alignment | `Skeleton` SOP + `Rig Doctor` orient |
-| **3. Skin + Joint Test** | `skinCluster` + `blendShape -foc` + joint pose test | `Armature` modifier + Weight Paint + Pose Mode bone test | `Skin` modifier + Bone pose test | `biharmonic` / `Bone Capture` + `Rig Pose` test |
-| **4. Control Rig** | NURBS `_ctrl`/`_off` + `offsetParentMatrix` + Display Layers | Custom Bone Shapes + Constraints + Bone Collections | Spline controllers + Wire/Constraints + Layers | APEX / HDA control rig + parameter interface |
+| **2. Skeleton** | `joint` / FitSkeleton + `jointOrient` LRA check | `Armature` / Metarig Edit Mode + Bone Roll check | Bones / Helpers + Axis alignment | `Skeleton` SOP + `Rig Doctor` orient |
+| **3. Skin + Joint Test** | `skinCluster` (+ ngSkinTools2) + `blendShape -foc` + joint pose test | `Armature` (`preserve_volume=True`) + Weight Paint + Pose Mode bone test | `Skin` modifier + Bone pose test | `biharmonic` / `Bone Capture` + `Rig Pose` test |
+| **4. Control Rig** | ADV / mGear Build or NURBS `_ctrl`/`_off` + `offsetParentMatrix` + Display Layers | Rigify / Auto-Rig Pro Generate or Custom Bone Shapes (`use_custom_shape_bone_size=False`) + Bone Collections | Spline controllers + Wire/Constraints + Layers | APEX / HDA control rig + parameter interface |
+
+> **Framework-First Rule**: Always run `detect_rig_frameworks` before hand-building a complex character rig. Prefer **AdvancedSkeleton (ADV)** or open-source **mGear** (plus **ngSkinTools2** for layered weights) when installed in Maya — and built-in **Rigify** / **CloudRig** (or **Auto-Rig Pro**) in Blender — falling back to the native joint-driven builder only when no framework is available or for compact stylized mascots/props.
 
 ---
 
