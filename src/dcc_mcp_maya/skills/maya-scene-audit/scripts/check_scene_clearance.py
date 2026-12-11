@@ -63,11 +63,19 @@ def _resolve_transform(cmds: Any, name: str) -> Optional[str]:
     if not ok or not isinstance(matches, (list, tuple)) or len(matches) != 1:
         return None
     node = str(matches[0])
-    node_type, type_ok = _query(cmds, "nodeType", node)
-    if type_ok and node_type == "mesh":
+    # Normalize any DAG shape (mesh, curve, locator, ...) to its owning
+    # transform. Callers often pass a transform and its shape together; both
+    # must collapse to the same key or they become a false distinct pair.
+    is_shape, shape_ok = _query(cmds, "nodeType", node, isShape=True)
+    if not shape_ok:
+        # Older mocks/hosts may not support isShape; fall back to the type name.
+        node_type, type_ok = _query(cmds, "nodeType", node)
+        is_shape = bool(type_ok and node_type and str(node_type).endswith("Shape"))
+    if is_shape:
         parents, parents_ok = _query(cmds, "listRelatives", node, parent=True, fullPath=True)
-        if parents_ok and isinstance(parents, (list, tuple)) and parents:
-            node = str(parents[0])
+        if not parents_ok or not isinstance(parents, (list, tuple)) or not parents:
+            return None  # shape with no resolvable transform: reject the name
+        node = str(parents[0])
     return node
 
 

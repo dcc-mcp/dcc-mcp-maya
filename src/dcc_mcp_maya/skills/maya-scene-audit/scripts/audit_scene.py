@@ -90,8 +90,11 @@ def _resolve_transforms(
                 missing.append(name)
                 continue
             node = str(matches[0])
-            node_type, type_ok = _query(cmds, "nodeType", node)
-            if type_ok and node_type == "mesh":
+            is_shape, shape_ok = _query(cmds, "nodeType", node, isShape=True)
+            if not shape_ok:
+                node_type, type_ok = _query(cmds, "nodeType", node)
+                is_shape = bool(type_ok and node_type and str(node_type).endswith("Shape"))
+            if is_shape:
                 parents, parents_ok = _query(cmds, "listRelatives", node, parent=True, fullPath=True)
                 if parents_ok and isinstance(parents, (list, tuple)) and parents:
                     node = str(parents[0])
@@ -106,24 +109,38 @@ def _resolve_transforms(
     issues: List[str] = []
     truncated = False
     for shape in meshes:
-        parents, parents_ok = _query(cmds, "listRelatives", shape, parent=True, fullPath=True)
+        # An instanced shape has several parents; Maya only reports all of them
+        # with allParents=True. Missing any of them hides overlaps silently.
+        parents, parents_ok = _query(cmds, "listRelatives", shape, parent=True, fullPath=True, allParents=True)
         if not parents_ok or not isinstance(parents, (list, tuple)) or not parents:
             issues.append("Maya parent discovery unavailable for {}".format(shape))
             continue
-        transform = str(parents[0])
-        if transform not in transforms:
+        for parent in parents:
+            transform = str(parent)
+            if transform in transforms:
+                continue
             if len(transforms) >= max_objects:
                 truncated = True
-                continue
+                break
             transforms.append(transform)
     return transforms, issues, truncated
 
 
-def _child_transform_set(cmds: Any, transform: str) -> set:
+def _child_transform_set(cmds: Any, transform: str) -> Tuple[Optional[set], bool]:
+    """Return (descendant transform paths, query availability).
+
+    An unavailable allDescendents query must not be confused with a successful
+    query that found no descendants: the overlap guard needs to know whether
+    a parent/child exclusion can be trusted.
+    """
     children, ok = _query(cmds, "listRelatives", transform, allDescendents=True, type="transform", fullPath=True)
-    if not ok or not isinstance(children, (list, tuple)):
-        return set()
-    return {str(child) for child in children}
+    if not ok:
+        return set(), False
+    if children is None:  # Maya returns None for "no matches", not a failure
+        return set(), True
+    if not isinstance(children, (list, tuple)):
+        return set(), False
+    return {str(child) for child in children}, True
 
 
 def _shading_engines(cmds: Any, shape: str) -> Optional[List[str]]:
@@ -190,8 +207,11 @@ def _audit(cmds: Any, object_names: Optional[List[str]], max_objects: int, max_f
     missing_materials = 0
     overlap_pairs = 0
 
-    # Parent/child pairs are excluded from overlap reporting.
-    descendants = {transform: _child_transform_set(cmds, transform) for transform in transforms}
+    # Parent/child pairs are excluded from overlap reporting. An unavailable
+    # allDescendents query stays distinguishable from "no descendants".
+    descendants: Dict[str, Tuple[Optional[set], bool]] = {
+        transform: _child_transform_set(cmds, transform) for transform in transforms
+    }
     bounds: Dict[str, Dict[str, List[float]]] = {}
     for transform in transforms:
         short = _short_name(transform)
@@ -209,28 +229,34 @@ def _audit(cmds: Any, object_names: Optional[List[str]], max_objects: int, max_f
         shapes, shapes_ok = _query(
             cmds, "listRelatives", transform, shapes=True, noIntermediate=True, type="mesh", fullPath=True
         )
-        has_material = False
+        # Every mesh shape under the transform must be shaded. Shape-specific
+        # assignments are valid in Maya, so an early exit after the first
+        # shaded shape can hide an unshaded sibling mesh.
         material_query_ok = shapes_ok
-        if shapes_ok and isinstance(shapes, (list, tuple)):
+        any_unshaded = False
+        if shapes_ok and isinstance(shapes, (list, tuple)) and shapes:
             for shape in shapes:
                 engines = _shading_engines(cmds, str(shape))
                 if engines is None:
                     material_query_ok = False
                     continue
+                shape_shaded = False
+                shape_unknown = False
                 for engine in engines:
                     verdict = _shading_engine_has_material(cmds, engine)
                     if verdict is None:
-                        material_query_ok = False
+                        shape_unknown = True
                     elif verdict:
-                        has_material = True
-                        break
-                if has_material:
-                    break
+                        shape_shaded = True
+                if shape_unknown:
+                    material_query_ok = False
+                elif not shape_shaded:
+                    any_unshaded = True
         else:
             material_query_ok = False
         if not material_query_ok:
             unavailable.add("materials")
-        elif not has_material:
+        elif any_unshaded:
             missing_materials += 1
             added, limit = _append_bounded(
                 findings,
@@ -253,7 +279,15 @@ def _audit(cmds: Any, object_names: Optional[List[str]], max_objects: int, max_f
         for second in transforms[i + 1 :]:
             if second not in bounds:
                 continue
-            if second in descendants.get(first, set()) or first in descendants.get(second, set()):
+            first_desc, first_desc_ok = descendants.get(first, (set(), False))
+            second_desc, second_desc_ok = descendants.get(second, (set(), False))
+            is_parent_child = (first_desc_ok and second in first_desc) or (second_desc_ok and first in second_desc)
+            if is_parent_child:
+                continue
+            if not (first_desc_ok and second_desc_ok):
+                # Cannot prove the pair is unrelated: never report a definite
+                # overlap from an unreliable exclusion check.
+                unavailable.add("hierarchy")
                 continue
             if _boxes_overlap(bounds[first], bounds[second], 0.0):
                 overlap_pairs += 1

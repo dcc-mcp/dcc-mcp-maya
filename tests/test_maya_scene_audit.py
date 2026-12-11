@@ -52,7 +52,9 @@ def _audit_cmds() -> MagicMock:
             return []
         return list(_LOOKUP)
 
-    def _node_type(node):
+    def _node_type(node, **kwargs):
+        if kwargs.get("isShape"):
+            return str(node).endswith("Shape")
         return "mesh" if str(node).endswith("Shape") else "transform"
 
     def _list_relatives(node, **kwargs):
@@ -169,7 +171,9 @@ def test_audit_scene_excludes_parent_child_overlap():
         ["|parentShape", "|childShape"] if kwargs.get("type") == "mesh" else []
     )
 
-    def _node_type(node):
+    def _node_type(node, **kwargs):
+        if kwargs.get("isShape"):
+            return str(node).endswith("Shape")
         return "mesh" if str(node).endswith("Shape") else "transform"
 
     def _relatives(node, **kwargs):
@@ -407,3 +411,163 @@ def test_skills_index_does_not_claim_audit_default_loaded():
     assert "maya-scene-audit" in validation_row
     assert "maya-scene-audit" not in MINIMAL_SKILLS
     assert "partial" not in validation_row
+
+
+def test_audit_scene_discovers_all_instanced_mesh_parents():
+    """An instanced shape has multiple parents; all must be audited."""
+    cmds = MagicMock()
+    cmds.ls.side_effect = lambda *args, **kwargs: ["|instShape"] if kwargs.get("type") == "mesh" else []
+    cmds.nodeType.side_effect = lambda node, **kwargs: str(node).endswith("Shape") if kwargs.get("isShape") else "mesh"
+
+    def _relatives(node, **kwargs):
+        node = str(node)
+        if kwargs.get("parent"):
+            # Instanced shape: two distinct transform parents.
+            return ["|instA", "|instB"] if node == "|instShape" else []
+        if kwargs.get("shapes"):
+            return ["|instShape"] if node in ("|instA", "|instB") else []
+        if kwargs.get("allDescendents"):
+            return []
+        return []
+
+    cmds.listRelatives.side_effect = _relatives
+    cmds.exactWorldBoundingBox.side_effect = lambda node: (
+        [-1.0, -1.0, -1.0, 1.0, 1.0, 1.0] if str(node) == "|instA" else [-0.5, -0.5, -0.5, 1.5, 1.5, 1.5]
+    )
+    cmds.listConnections.side_effect = lambda node, **kwargs: (
+        ["sg"] if kwargs.get("type") == "shadingEngine" else ["mat"]
+    )
+    cmds.currentUnit.return_value = "cm"
+
+    result = load_and_call("maya-scene-audit/scripts/audit_scene.py", cmds)
+
+    assert result["success"] is True, result
+    audit = result["context"]["audit"]
+    assert audit["object_count"] == 2  # both instances discovered
+    assert audit["overlap_pair_count"] == 1  # overlapping instances detected
+    assert audit["unavailable"] == []
+
+
+def test_audit_scene_instanced_parents_respect_cap_and_flag_truncation():
+    cmds = MagicMock()
+    cmds.ls.side_effect = lambda *args, **kwargs: ["|instShape"] if kwargs.get("type") == "mesh" else []
+    cmds.nodeType.side_effect = lambda node, **kwargs: str(node).endswith("Shape") if kwargs.get("isShape") else "mesh"
+    cmds.listRelatives.side_effect = lambda node, **kwargs: (
+        ["|instA", "|instB"] if kwargs.get("parent") and str(node) == "|instShape" else []
+    )
+    cmds.exactWorldBoundingBox.return_value = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    cmds.listConnections.side_effect = lambda node, **kwargs: (
+        ["sg"] if kwargs.get("type") == "shadingEngine" else ["mat"]
+    )
+
+    result = load_and_call("maya-scene-audit/scripts/audit_scene.py", cmds, max_objects=1)
+
+    assert result["success"] is True, result
+    audit = result["context"]["audit"]
+    assert audit["object_count"] == 1
+    assert audit["truncated"] is True
+
+
+def test_audit_scene_failed_descendant_query_marks_hierarchy_unknown():
+    cmds = MagicMock()
+    cmds.ls.side_effect = lambda *args, **kwargs: ["|aShape", "|bShape"] if kwargs.get("type") == "mesh" else []
+    cmds.nodeType.side_effect = lambda node, **kwargs: str(node).endswith("Shape") if kwargs.get("isShape") else "mesh"
+
+    def _relatives(node, **kwargs):
+        node = str(node)
+        if kwargs.get("parent"):
+            return ["|a"] if node == "|aShape" else ["|b"] if node == "|bShape" else []
+        if kwargs.get("shapes"):
+            return ["|aShape"] if node == "|a" else ["|bShape"]
+        if kwargs.get("allDescendents"):
+            raise RuntimeError("hierarchy query unavailable")
+        return []
+
+    cmds.listRelatives.side_effect = _relatives
+    cmds.exactWorldBoundingBox.return_value = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    cmds.listConnections.side_effect = lambda node, **kwargs: (
+        ["sg"] if kwargs.get("type") == "shadingEngine" else ["mat"]
+    )
+
+    result = load_and_call("maya-scene-audit/scripts/audit_scene.py", cmds)
+
+    assert result["success"] is True, result
+    audit = result["context"]["audit"]
+    assert "hierarchy" in audit["unavailable"]
+    assert audit["overlap_pair_count"] == 0  # uncertain pair not reported definite
+
+
+def test_audit_scene_checks_every_mesh_shape_for_material():
+    cmds = MagicMock()
+    cmds.ls.side_effect = lambda *args, **kwargs: (
+        ["|shadedShape", "|unshadedShape"] if kwargs.get("type") == "mesh" else []
+    )
+    cmds.nodeType.side_effect = lambda node, **kwargs: str(node).endswith("Shape") if kwargs.get("isShape") else "mesh"
+
+    def _relatives(node, **kwargs):
+        node = str(node)
+        if kwargs.get("parent"):
+            return ["|asset"]
+        if kwargs.get("shapes"):
+            # One transform owning both shapes: the shaded one must not hide
+            # the unshaded sibling.
+            return ["|shadedShape", "|unshadedShape"] if node == "|asset" else []
+        return []
+
+    cmds.listRelatives.side_effect = _relatives
+    cmds.exactWorldBoundingBox.return_value = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+
+    def _connections(node, **kwargs):
+        node = str(node)
+        if node.endswith(".instObjGroups"):
+            shape = node.split(".")[0].lstrip("|")
+            return ["shadedSG"] if shape == "shadedShape" else ["unshadedSG"]
+        if node.endswith(".surfaceShader"):
+            engine = node.split(".")[0]
+            return ["mat"] if engine == "shadedSG" else []
+        return []
+
+    cmds.listConnections.side_effect = _connections
+    cmds.currentUnit.return_value = "cm"
+
+    result = load_and_call("maya-scene-audit/scripts/audit_scene.py", cmds)
+
+    assert result["success"] is True, result
+    audit = result["context"]["audit"]
+    assert audit["missing_material_count"] == 1
+    assert any(f["type"] == "missing_material" for f in audit["findings"])
+
+
+def test_clearance_normalizes_non_mesh_shape_aliases():
+    """A curve transform and its shape alias must not form a distinct pair."""
+    cmds = MagicMock()
+
+    def _ls(*args, **kwargs):
+        if args and str(args[0]) in ("|guide", "|guideShape", "|other"):
+            return [str(args[0])]
+        return []
+
+    cmds.ls.side_effect = _ls
+    cmds.nodeType.side_effect = lambda node, **kwargs: (
+        str(node).endswith("Shape")
+        if kwargs.get("isShape")
+        else "nurbsCurve"
+        if str(node).endswith("Shape")
+        else "transform"
+    )
+    cmds.listRelatives.side_effect = lambda node, **kwargs: (
+        ["|guide"] if kwargs.get("parent") and str(node) == "|guideShape" else []
+    )
+    cmds.exactWorldBoundingBox.side_effect = lambda node: (
+        [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] if str(node) == "|guide" else [10.0, 10.0, 10.0, 11.0, 11.0, 11.0]
+    )
+    cmds.currentUnit.return_value = "cm"
+
+    ok = load_and_call(
+        "maya-scene-audit/scripts/check_scene_clearance.py",
+        cmds,
+        objects=["|guide", "|guideShape", "|other"],
+        min_distance=1.0,
+    )
+    assert ok["success"] is True, ok
+    assert ok["context"]["clearance"]["pair_count"] == 1
