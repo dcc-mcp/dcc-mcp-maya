@@ -591,7 +591,16 @@ class TestPackagingInstallers:
         (module / "scripts" / "userSetup.py").write_text("# dcc_mcp_maya test fixture\n", encoding="utf-8")
         shutil.copy2(PROJECT_ROOT / "packaging" / "manage_user_setup.py", module / "scripts" / "manage_user_setup.py")
         home = tmp_path / "home"
-        env = dict(os.environ, HOME=str(home), OSTYPE=ostype)
+        # The managed-hook helper needs a Python 3 interpreter. Minimal test
+        # images (e.g. the mayapy-only container) have none on PATH, so expose
+        # the interpreter running the tests as ``python3`` for this subprocess.
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        python_shim = bin_dir / "python3"
+        python_shim.write_text('#!/bin/bash\nexec "%s" "$@"\n' % sys.executable, encoding="utf-8")
+        python_shim.chmod(0o755)
+        path = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+        env = dict(os.environ, HOME=str(home), OSTYPE=ostype, PATH=path)
         subprocess.run([shutil.which("bash"), str(module / "install.sh")], env=env, check=True, capture_output=True)
         descriptor = (home / relative_modules / "dcc_mcp_maya.mod").read_text(encoding="utf-8")
         headers = [line for line in descriptor.splitlines() if line.startswith("+")]
