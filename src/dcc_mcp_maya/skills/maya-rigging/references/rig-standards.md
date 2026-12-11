@@ -59,10 +59,12 @@ The exact same 5-stage contract applies across DCC hosts:
 | **0. Archetype** | Spec / ADV FitSkeleton / mGear Guide | Built-in **Rigify** metarig / CloudRig / Auto-Rig Pro | CAT / Biped / spec | KineFX / APEX rig template |
 | **1. Model Gate** | `_model.ma`, frozen TRS, no history | Applied Scale/Rot, clean meshes | Reset XForm, collapsed stack | Clean rest geo (`rest` attrib) |
 | **2. Skeleton** | `joint` / FitSkeleton + `jointOrient` LRA check | `Armature` / Metarig Edit Mode + Bone Roll check | Bones / Helpers + Axis alignment | `Skeleton` SOP + `Rig Doctor` orient |
-| **3. Skin + Joint Test** | `skinCluster` (+ ngSkinTools2) + `blendShape -foc` + joint pose test | `Armature` (`preserve_volume=True`) + Weight Paint + Pose Mode bone test | `Skin` modifier + Bone pose test | `biharmonic` / `Bone Capture` + `Rig Pose` test |
+| **3. Skin + Joint Test** | `skinCluster` (+ ngSkinTools2) + `blendShape -foc` + joint pose test | `Armature` modifier with `use_deform_preserve_volume=True` + Weight Paint + Pose Mode bone test | `Skin` modifier + Bone pose test | `biharmonic` / `Bone Capture` + `Rig Pose` test |
 | **4. Control Rig** | ADV / mGear Build or NURBS `_ctrl`/`_off` + `offsetParentMatrix` + Display Layers | Rigify / Auto-Rig Pro Generate or Custom Bone Shapes (`use_custom_shape_bone_size=False`) + Bone Collections | Spline controllers + Wire/Constraints + Layers | APEX / HDA control rig + parameter interface |
 
-> **Framework-First Rule**: Always run `detect_rig_frameworks` before hand-building a complex character rig. Prefer **AdvancedSkeleton (ADV)** or open-source **mGear** (plus **ngSkinTools2** for layered weights) when installed in Maya — and built-in **Rigify** / **CloudRig** (or **Auto-Rig Pro**) in Blender — falling back to the native joint-driven builder only when no framework is available or for compact stylized mascots/props.
+> **Framework Selection Rule**: Always run `detect_rig_frameworks` before relying on optional rigging packages. Built-in tooling (native joint-driven builder in Maya, stock Armature in Blender) is the **default** for complex character rigs. Use optional frameworks such as **AdvancedSkeleton (ADV)**, **mGear** (plus **ngSkinTools2** for layered weights), **Rigify** / **CloudRig**, or **Auto-Rig Pro** only when detection reports `available=true` and the task benefits from their generated control sets. This matches the detector guidance in [SKILL.md](../SKILL.md); do not prefer a framework merely because it is installed.
+
+> **Framework Build Order (Stage 2 → 3 → 4)**: Frameworks such as mGear, AdvancedSkeleton, and Rigify generate the deformation joints and a baseline control set in a single build step, so the Stage 3 joints do not yet exist when a strict stage-by-stage build would test them. Use this framework-specific order instead: (1) create the framework guide/metarig and run its build once to produce the deformation skeleton plus a baseline control set; (2) validate pivots/LRAs (Stage 2) and run the skin bind + joint-only deformation stress test (Stage 3) **on the generated joints, before adding or customizing any animation-facing controls**; (3) refine/extend the control rig (Stage 4) on that verified skeleton. Preserve the tested skeleton: if the framework must be rebuilt after skinning, re-run the Stage 2/3 gates on the newly generated joints before continuing. The dependency rule is unchanged — controls are only derived from a skeleton that has already passed the deformation test.
 
 ---
 
@@ -111,16 +113,23 @@ Use deterministic, collision-free names with zero auto-numbered `group1` / `join
 
 ## 3. Canonical Outliner / DAG Hierarchy
 
-Every published rig has a single top-level root `<asset>_rig_grp` with five predictable buckets:
+Every published rig has a single top-level root `<asset>_rig_grp` with four always-present buckets plus an optional deformer bucket:
 
 ```text
 <asset>_rig_grp
 ├── <asset>_geo_grp           # All renderable geometry (body, face, limbs, acc sub-groups)
 ├── <asset>_ctrl_grp          # All animator-facing NURBS control curves under <asset>_C_main_off -> _ctrl
 ├── <asset>_jnt_grp           # Clean deformation skeleton only (no stray geo or controls)
-├── <asset>_deformer_grp      # Non-linear deformer handles (squash/bend), blendShape targets, lattices
+├── <asset>_deformer_grp      # Optional: only when the rig uses deformer handles, blendShape targets, or lattices
 └── <asset>_misc_grp          # World-space helpers / IK handles / distance nodes (inheritsTransform = 0)
 ```
+
+`<asset>_deformer_grp` is optional. Rigs whose deformation is joint-driven and that
+use no non-linear handles, blendShape targets, or lattices (for example the compact
+stylized mascots in Section 6) omit this bucket entirely; rigid mechanical props
+may also omit it. The other four buckets (`_geo_grp`, `_ctrl_grp`, `_jnt_grp`,
+`_misc_grp`) are always present. This matches the released rig builders, which
+create `_deformer_grp` only for rigs that actually have deformer handles.
 
 ### Zero-Out Offset Pattern
 Every animator control MUST live inside a rest-pose offset group:
@@ -141,6 +150,7 @@ Always ship standard Maya **Display Layers** (`displayLayer`) and **Selection Se
 | `<asset>_geo_lyr` | `<asset>_geo_grp` | Visible (`1`) | Reference (`2`) | Blue (`6`) |
 | `<asset>_ctrl_lyr` | Body / limb / accessory NURBS controls | Visible (`1`) | Normal (`0`) | Yellow (`17`) |
 | `<asset>_faceCtrl_lyr` | Facial & eye-aim NURBS controls | Visible (`1`) | Normal (`0`) | Pink (`20`) |
+| `<asset>_fx_lyr` | Decorative VFX (`stars`, `halo`, `sweat`) under `<asset>_fx_grp` | Hidden (`0`) when `main_ctrl.FxVis = 0` | Normal (`0`) | Magenta (`9`) |
 | `<asset>_jnt_lyr` | `<asset>_jnt_grp` | Hidden (`0`) | Reference (`2`) | Green (`14`) |
 | `<asset>_rigMisc_lyr` | `<asset>_deformer_grp`, `<asset>_misc_grp` | Hidden (`0`) | Normal (`0`) | Red (`13`) |
 
@@ -190,10 +200,14 @@ rigid props, paws and cloth did not follow the deformed body.
    pupils, catchlights, mouth, blush) to `hip/mid/top` with the same weight function of
    rest height (smoothstep plateaus: hip `h<0.16`, mid `0.42-0.58`, top `h>0.84`). The face
    then deforms exactly like the surface under it — no sliding when the body bends/twists.
-6. **Face expressions as front-of-chain blendShapes** (`BS_Eye_*` / `BS_Mouth_*` naming): author
-   targets in rest space (blink, happy arc, angry/sad tilt, wide, look ±x/±y, mouth
-   open/wide/smile), `blendShape -foc`, then skin. Drive weights directly from control
-   attributes / clamped eye-aim nodes. BlendShapes export to engines as morph targets.
+6. **Face expressions as front-of-chain blendShapes**: author targets in rest space (blink,
+   happy arc, angry/sad tilt, wide, look ±x/±y, mouth open/wide/smile), `blendShape -foc`,
+   then skin. Drive weights directly from control attributes / clamped eye-aim nodes.
+   BlendShapes export to engines as morph targets. Name targets with the same
+   `<asset>_<side>_<part>_<type>` convention as everything else, using the `_bs` type token
+   (for example `voxy_classic_C_eyeBlink_bs`, `voxy_classic_C_mouthSmile_bs`). Legacy
+   `BS_Eye_*` / `BS_Mouth_*` names are treated as an exception only when matching an
+   already-published rig; do not introduce them on new rigs.
 7. **Squash-compensated rigid spaces**: props and paws that must stay rigid but ride the
    squashed surface use `anchor (on surface, inherits squash) -> comp (scale = inverse
    squash) -> space (unscaled offset)`. Crown / fold tab / sweat FX stay undistorted and
@@ -243,9 +257,9 @@ Validate skinning, deformers, secondary cloth, and VFX props by saving separate,
 
 ## 9. Standard Part-by-Part Rig Demo Beat Sheet & StageCut Recording
 
-For a studio-standard rig showcase, isolate and demonstrate **every controllable key part and subsystem in anatomical order**, returning cleanly to neutral after each part before showing full animation clips:
+For a studio-standard rig showcase, isolate and demonstrate **every controllable key part and subsystem in anatomical order**, returning cleanly to neutral after each part before showing full animation clips. The rows below are written for the stylized mascot archetype and are **applicable examples, not universal requirements**. For every other archetype, demonstrate the equivalent subsystems that actually exist on that rig: a mechanical prop substitutes hinge/slider/turret axis locks for the paw/face/cloth beats, a biped adds IK/FK and space-switch demonstrations on both arms and legs, and a quadruped covers hock/paw roll and spine independence. Keep the anatomical top-to-bottom order, the return-to-neutral after each part, and the closing stress clips regardless of archetype; skip any row whose subsystem is absent:
 
-| Order | Control Group | What Must Be Shown |
+| Order | Control Group (mascot example) | What Must Be Shown |
 |---|---|---|
 | 1 | **Global Master (`main_ctrl`)** | Translate, 360° turntable rotation, and **Global Scale** (`0.6× → 1.4× → 1.0×`) proving zero double-transforms. |
 | 2 | **Root / COG (`root_ctrl`)** | Translate X/Y/Z + tilt/spin, proving planted feet (`FollowBody=0`) vs. riding paws (`FollowBody=1`). |
@@ -259,7 +273,7 @@ For a studio-standard rig showcase, isolate and demonstrate **every controllable
 Rig and animation work is recorded as a reviewable StageCut video (`stagecut/<topic>_process.mp4`, H.264 for sharing; render an explicit `.webm` only when a PR needs VP9 evidence). Keep the StageCut CLI and skills on upstream `main` (not only the last tagged release) so MP4 output, frosted-white redactions, labeled highlights, and fades are available.
 When the agent shell cannot capture the interactive desktop, let Maya capture its *own* main window:
 
-1. `stage_rec.snap(hold_ms)` grabs the Maya main window (`QScreen.grabWindow`) after each step on a virtual timeline and writes a StageCut capture manifest; `stage_rec.beat(text)` marks caption beats. Use `checkpoint()` / `rollback()` to drop frames from failed attempts.
+1. Start the recorder session first with `stage_rec.start(session_dir)` — `snap` and `beat` are no-ops until a session is open. Then `stage_rec.snap(hold_ms)` grabs the Maya main window (`QScreen.grabWindow`) after each step on a virtual timeline and writes frames to the capture manifest; `stage_rec.beat(text)` marks caption beats. To drop frames from a failed attempt, capture the return value of `stage_rec.checkpoint()` and pass it to `stage_rec.rollback(cp)` (calling `rollback()` without that checkpoint raises `TypeError`). Before encoding, call `stage_rec.finish()` to flush the manifest to disk — without it, captures remain in memory and the on-disk manifest has no frames.
 2. Record before/after: v1 problem playback, each rebuild stage (model, skeleton, weights heat map, blendShapes, cloth), live attribute sweeps with the control selected, and every animation clip.
 3. Open scenes in one call and capture in the next so the Outliner and Layer Editor repaint while Maya idles. Check for black frames (minimized window) before encoding.
 4. `stagecut encode-capture manifest.json -o raw.webm` (frames need `timeMs` + `epochSeconds`, manifest needs `startEpochSeconds` / `stopEpochSeconds`), generate a screenplay with short English captions (the bundled font has no CJK glyphs, keep captions under ~40 characters), a redaction over the account name, a 0.5 s RGBA fade-in/out PNG sequence in `edit.graphics` with captions kept clear of the fades, and `cover.at_ms = 0`. Preview 3–4 frames with `stagecut frame`, `stagecut render ... -o <topic>_process.mp4`, and export a separate thumbnail with `stagecut frame` at the clearest result.
