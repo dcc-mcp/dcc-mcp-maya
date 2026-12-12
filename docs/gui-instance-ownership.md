@@ -2,6 +2,8 @@
 
 The normal GUI launcher reuses one dispatch-ready Maya and preserves its scene. It only calls `new_scene` after an explicit `--new-scene` or `replace_scene=True` request. A pending local process, unreadable inventory, an active launch claim, unsaved work reported for replacement, or ambiguous registrations block another launch. A named operator bootstrap still requests a fresh process for isolated fixtures.
 
+## Read the current registration
+
 For an embedded panel use the public in-process accessor.
 
 ```python
