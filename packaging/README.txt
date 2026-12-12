@@ -1,5 +1,5 @@
-DCC-MCP-Maya — Maya Module Distribution
-========================================
+DCC Buddy for Maya — Maya Module Distribution
+=============================================
 
 Offline Maya .mod module package. Contains the MCP Streamable HTTP
 server plugin, the Python dependencies needed by the in-process Maya

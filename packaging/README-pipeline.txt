@@ -1,5 +1,5 @@
-DCC-MCP-Maya — Pipeline Deployment
-====================================
+DCC Buddy for Maya — Pipeline Deployment
+========================================
 
 This package is designed for network-share deployment in pipeline
 environments. No install scripts are included.

@@ -1,7 +1,7 @@
 # Maya 2027 Native MCP
 
 Autodesk Maya 2027 (update 2027.3 and later) ships its own MCP services.
-DCC-MCP runs alongside them without conflict and reports their state to the
+DCC Buddy runs alongside them without conflict and reports their state to the
 gateway, so agents can find the native bridge from the same Maya instance.
 
 Maya 2020–2026 have no native MCP. On those versions every probe in this
@@ -89,9 +89,9 @@ adpAssistant  -ai -aiAssistant on|off, -mcp -updateMCPServer <string> <int>
 
 `mcpBridge -query` returns the bound port, or `0` when the bridge is closed.
 
-## Coexistence with DCC-MCP
+## Coexistence with DCC Buddy
 
-| Concern | Native bridge | DCC-MCP | Conflict? |
+| Concern | Native bridge | DCC Buddy | Conflict? |
 |---------|---------------|---------|-----------|
 | Ports | 27210–27219 | OS-assigned instance port, sidecar port, gateway 9765 | No |
 | Registry | Does not write `.dcc-mcp` | FileRegistry rows | No |
@@ -99,9 +99,9 @@ adpAssistant  -ai -aiAssistant on|off, -mcp -updateMCPServer <string> <int>
 | Main thread | Runs scene work on the main thread | Runs `affinity: main` tools on the main thread | Calls queue behind each other |
 
 The only shared resource is Maya's main thread: a long native tool call
-delays DCC-MCP calls and vice versa. Nothing breaks; keep long work async.
+delays DCC Buddy calls and vice versa. Nothing breaks; keep long work async.
 
-DCC-MCP also never touches the native services:
+DCC Buddy also never touches the native services:
 
 - It does not open, close, or reconfigure the bridge and writes no `mcp*`
   optionVar.
@@ -196,7 +196,7 @@ bridge was opened through Autodesk's own confirmation dialog:
 - An `affinity: any` tool finished in 0.01 s while a 6 s main-thread call was
   running.
 - The bridge kept answering unauthenticated requests with `401` during those
-  calls, and in about 2 ms while a DCC-MCP call held the main thread.
+  calls, and in about 2 ms while a DCC Buddy call held the main thread.
 - The bridge's open-confirmation dialog appeared normally with the plug-in
   loaded; the adapter's dialog guards do not intercept native dialogs.
 - The adapter logged no warnings or errors.
@@ -213,7 +213,7 @@ token) and the Assistant chat UI.
   set). The native services require an interactive Maya GUI. In `mayapy`
   the probe reports `stopped`.
 - **No automatic opening.** Autodesk designed the bridge to be enabled by
-  the user each session; DCC-MCP does not offer a way to open it.
+  the user each session; DCC Buddy does not offer a way to open it.
 - **Older dcc-mcp-core releases.** With dcc-mcp-core 0.22.x and earlier, the
   sidecar row carries no `native_mcp_*` keys and shows `version: null`
   (`maya@unknown-…`). Gateway calls to `affinity: any` tools also wait
@@ -229,7 +229,7 @@ token) and the Assistant chat UI.
 
 ## Verification status
 
-| Maya | Native MCP | DCC-MCP status |
+| Maya | Native MCP | DCC Buddy status |
 |------|------------|----------------|
 | 2020–2026 | none | CI (2022–2025, `tahv/mayapy`) |
 | 2027.3 | Assistant + bridge | Locally verified: unit tests, `mayapy` standalone E2E, and GUI E2E with the bridge in an isolated session (registry metadata and thread routing need the core release noted above). No public 2027 CI image. |

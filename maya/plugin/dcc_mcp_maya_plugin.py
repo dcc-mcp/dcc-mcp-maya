@@ -1037,7 +1037,7 @@ def _print_sidecar_info(handle) -> None:  # noqa: ANN001
     border = "=" * 60
     lines = [
         border,
-        f"  dcc-mcp-maya v{VERSION}",
+        f"  DCC Buddy for Maya  |  dcc-mcp-maya v{VERSION}",
         border,
         f"  Binary       : {handle.binary_path}",
         f"  PID          : {handle.proc.pid}",
@@ -1235,7 +1235,7 @@ def _print_startup_info(cfg: dict) -> None:
     border = "=" * 60
     lines = [
         border,
-        f"  dcc-mcp-maya v{VERSION}  |  Maya {dcc_version}",
+        f"  DCC Buddy for Maya  |  dcc-mcp-maya v{VERSION}  |  Maya {dcc_version}",
         border,
         f"  Instance URL : {instance_url}",
     ]
@@ -1503,12 +1503,12 @@ def _add_menu() -> None:
     try:
         if cmds.menu(_menu_name, exists=True):
             cmds.deleteUI(_menu_name)
-        cmds.menu(_menu_name, label="DCC MCP", parent="MayaWindow", tearOff=False)
+        cmds.menu(_menu_name, label="DCC Buddy", parent="MayaWindow", tearOff=False)
         cmds.menuItem(label="Admin Panel", command=lambda *_: _open_admin_panel())
         cmds.menuItem(divider=True)
-        cmds.menuItem(label="About DCC MCP", command=lambda *_: _show_about())
+        cmds.menuItem(label="About DCC Buddy", command=lambda *_: _show_about())
     except Exception as exc:
-        logger.warning("Could not add DCC MCP menu: %s", exc)
+        logger.warning("Could not add DCC Buddy menu: %s", exc)
 
 
 def _remove_menu() -> None:
@@ -1534,7 +1534,7 @@ def _show_url() -> None:
     else:
         msg = f"MCP Server URL:\n  {instance_url}"
 
-    cmds.confirmDialog(title="DCC MCP — Server URLs", message=msg, button=["OK"])
+    cmds.confirmDialog(title="DCC Buddy — Server URLs", message=msg, button=["OK"])
 
 
 def _restart_deferred() -> None:
@@ -1549,10 +1549,10 @@ def _restart_deferred() -> None:
     appeared to do nothing and Hot Reload thought the server was down.
     """
     if not _restart_lock.acquire(blocking=False):
-        cmds.warning("DCC MCP: restart already in progress, please wait.")
+        cmds.warning("DCC Buddy: restart already in progress, please wait.")
         return
 
-    cmds.inViewMessage(amg="DCC MCP: restarting…", pos="topCenter", fade=True)
+    cmds.inViewMessage(amg="DCC Buddy: restarting…", pos="topCenter", fade=True)
 
     # Tear down the prior sidecar before stop_server/_start respawn a new one.
     # Without this, Restart MCP Server orphans the old dcc-mcp-server sidecar
@@ -1563,13 +1563,13 @@ def _restart_deferred() -> None:
     try:
         _stop_host_on_main_thread()
     except Exception as exc:  # noqa: BLE001
-        logger.warning("DCC MCP: restart host phase failed: %s", exc)
+        logger.warning("DCC Buddy: restart host phase failed: %s", exc)
 
     def _main_thread_finish_restart() -> None:
         try:
             _start()
         except Exception as exc:
-            logger.error("DCC MCP: restart _start() failed: %s", exc)
+            logger.error("DCC Buddy: restart _start() failed: %s", exc)
         finally:
             _restart_lock.release()
 
@@ -1580,7 +1580,7 @@ def _restart_deferred() -> None:
 
             dcc_mcp_maya.stop_server()
         except Exception as exc:
-            logger.warning("DCC MCP: restart stop_server failed: %s", exc)
+            logger.warning("DCC Buddy: restart stop_server failed: %s", exc)
         finally:
             _handle = None
         try:
@@ -1588,7 +1588,7 @@ def _restart_deferred() -> None:
 
             maya.utils.executeDeferred(_main_thread_finish_restart)
         except Exception as exc:
-            logger.error("DCC MCP: restart executeDeferred failed: %s", exc)
+            logger.error("DCC Buddy: restart executeDeferred failed: %s", exc)
             _restart_lock.release()
 
     threading.Thread(
@@ -1656,12 +1656,14 @@ def _toggle_hot_reload() -> None:
     try:
         if srv.is_hot_reload_enabled:
             srv.disable_hot_reload()
-            cmds.inViewMessage(amg="DCC MCP: hot-reload <b>disabled</b>", pos="topCenter", fade=True, fadeStayTime=2000)
+            cmds.inViewMessage(
+                amg="DCC Buddy: hot-reload <b>disabled</b>", pos="topCenter", fade=True, fadeStayTime=2000
+            )
             print("Hot-reload disabled")  # noqa: T201
         else:
             if srv.enable_hot_reload():
                 stats = srv.hot_reload_stats
-                msg = f"DCC MCP: hot-reload <b>enabled</b> ({len(stats['watched_paths'])} paths)"
+                msg = f"DCC Buddy: hot-reload <b>enabled</b> ({len(stats['watched_paths'])} paths)"
                 cmds.inViewMessage(amg=msg, pos="topCenter", fade=True, fadeStayTime=2000)
                 print(f"Hot-reload enabled: monitoring {len(stats['watched_paths'])} paths")  # noqa: T201
             else:
@@ -1692,21 +1694,21 @@ def _set_clipboard_text(text: str) -> None:
 
 
 def _copy_instance_id() -> None:
-    """Copy the DCC MCP instance UUID to the system clipboard."""
+    """Copy the DCC Buddy instance UUID to the system clipboard."""
     instance_id = _resolve_instance_id()
     if not instance_id:
-        cmds.warning("DCC MCP: Instance ID not available. Is the server running?")
+        cmds.warning("DCC Buddy: Instance ID not available. Is the server running?")
         return
     try:
         _set_clipboard_text(instance_id)
     except RuntimeError as exc:
         cmds.warning(str(exc))
         return
-    print(f"DCC MCP: Instance ID copied to clipboard: {instance_id}")  # noqa: T201
+    print(f"DCC Buddy: Instance ID copied to clipboard: {instance_id}")  # noqa: T201
     if _is_interactive():
         try:
             cmds.inViewMessage(
-                amg="DCC MCP: Instance ID <b>copied</b> to clipboard",
+                amg="DCC Buddy: Instance ID <b>copied</b> to clipboard",
                 pos="topCenter",
                 fade=True,
                 fadeStayTime=2000,
@@ -1751,7 +1753,7 @@ def _show_server_info() -> None:
         f"Adapter Version: {VERSION}\n"
         f"Python: {sys.version.split()[0]}"
     )
-    cmds.confirmDialog(title="DCC MCP — Server Info", message=msg, button=["OK"])
+    cmds.confirmDialog(title="DCC Buddy — Server Info", message=msg, button=["OK"])
 
 
 def _show_about() -> None:
@@ -1763,10 +1765,9 @@ def _show_about() -> None:
         pass
 
     msg = (
-        f"dcc-mcp-maya v{VERSION}\n"
+        f"DCC Buddy for Maya\ndcc-mcp-maya v{VERSION}\n"
         f"Maya {dcc_version}\n"
         f"Python {sys.version.split()[0]}\n\n"
-        "DCC MCP — AI-driven DCC automation.\n"
         "https://github.com/dcc-mcp/dcc-mcp-maya"
     )
-    cmds.confirmDialog(title="About DCC MCP", message=msg, button=["OK"])
+    cmds.confirmDialog(title="About DCC Buddy", message=msg, button=["OK"])

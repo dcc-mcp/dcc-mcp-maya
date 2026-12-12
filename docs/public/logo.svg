@@ -1,15 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
-  <!-- Background circle -->
-  <circle cx="50" cy="50" r="48" fill="#1a1a2e" stroke="#646cff" stroke-width="2"/>
-  <!-- M letter stylized -->
-  <path d="M20 72 L20 28 L35 52 L50 28 L50 72" fill="none" stroke="#646cff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- MCP connector line -->
-  <path d="M55 50 L80 50" stroke="#42b883" stroke-width="3" stroke-linecap="round"/>
-  <!-- MCP node -->
-  <circle cx="80" cy="50" r="7" fill="#42b883"/>
-  <!-- Small decorative nodes -->
-  <circle cx="80" cy="30" r="4" fill="#646cff" opacity="0.7"/>
-  <circle cx="80" cy="70" r="4" fill="#646cff" opacity="0.7"/>
-  <line x1="80" y1="43" x2="80" y2="34" stroke="#646cff" stroke-width="2" opacity="0.7"/>
-  <line x1="80" y1="57" x2="80" y2="66" stroke="#646cff" stroke-width="2" opacity="0.7"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img" stroke-linejoin="round" stroke-linecap="round">
+<title>DCC Buddy for Maya — Rig the wings</title>
+<rect x="0" y="0" width="32" height="32" rx="7" fill="#102544" stroke="none" stroke-width="0"/><ellipse cx="10" cy="24" rx="7" ry="3.8" fill="none" stroke="#A078F5" stroke-width="2.3"/><path d="M10 24L15 12L25 6" fill="none" stroke="#F1F7FC" stroke-width="3.4"/><ellipse cx="10" cy="24" rx="3.1" ry="3.1" fill="#102544" stroke="#F1F7FC" stroke-width="2.5"/><ellipse cx="15" cy="12" rx="3.1" ry="3.1" fill="#102544" stroke="#F1F7FC" stroke-width="2.5"/><ellipse cx="25" cy="6" rx="3.1" ry="3.1" fill="#102544" stroke="#F1F7FC" stroke-width="2.5"/><ellipse cx="15" cy="12" rx="1.65" ry="1.65" fill="#A078F5" stroke="none" stroke-width="0"/>
 </svg>

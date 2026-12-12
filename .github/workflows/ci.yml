@@ -270,7 +270,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: dcc-mcp/dcc-mcp-agent-plugins
-          ref: 080e9381286903a1a77c85cbd187de220bc21058
+          ref: 249a5d800632db7fe94e8963e6c19c74756cb22f
           path: .agent-plugins
 
       - name: Check Agent quickstart

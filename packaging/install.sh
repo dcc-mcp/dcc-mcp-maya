@@ -5,7 +5,7 @@ set -e
 MODULE_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 echo "========================================="
-echo " DCC-MCP-Maya Installer"
+echo " DCC Buddy for Maya Installer"
 echo "========================================="
 echo
 

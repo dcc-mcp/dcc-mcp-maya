@@ -11,10 +11,11 @@ plugin_module = _plugin_fixtures.plugin_module
 def test_menu_contains_only_admin_and_about(plugin_module, mock_maya_modules):
     plugin_module._add_menu()
 
+    assert mock_maya_modules.cmds.menu.call_args[1]["label"] == "DCC Buddy"
     items = [call[1] for call in mock_maya_modules.cmds.menuItem.call_args_list]
     assert [item["label"] for item in items if "label" in item] == [
         "Admin Panel",
-        "About DCC MCP",
+        "About DCC Buddy",
     ]
     assert not items[0].get("divider") and not items[-1].get("divider")
     assert not any(left.get("divider") and right.get("divider") for left, right in zip(items, items[1:]))
@@ -44,7 +45,7 @@ def test_menu_callbacks_open_admin_and_version_information(plugin_module, mock_m
         if "label" in call[1]
     }
     commands["Admin Panel"](False)
-    commands["About DCC MCP"](False)
+    commands["About DCC Buddy"](False)
     admin.assert_called_once_with()
     about.assert_called_once_with()
 
@@ -83,6 +84,6 @@ def test_reinstall_replaces_legacy_items_without_duplicates(plugin_module, mock_
         assert [item.get("label", "separator") for item in items] == [
             "Admin Panel",
             "separator",
-            "About DCC MCP",
+            "About DCC Buddy",
         ]
     assert mock_maya_modules.cmds.deleteUI.call_count == 3

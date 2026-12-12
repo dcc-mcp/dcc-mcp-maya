@@ -2,12 +2,13 @@
 layout: home
 
 hero:
-  name: dcc-mcp-maya
-  text: AI 驱动的 Maya 自动化
-  tagline: 通过标准 sidecar gateway 运行 Maya，提供渐进式 typed MCP tools 和 Maya 安全 dispatcher bridge。
+  name: DCC Buddy for Maya
+  text: 通过 MCP 绑定角色与制作动画
+  tagline: 查询关节、编辑动画曲线、检查姿势。独立服务进程处理 MCP 请求，Maya 在主线程执行场景操作。
   image:
-    src: /logo.svg
-    alt: dcc-mcp-maya
+    light: /dcc-buddy-rig-light.svg
+    dark: /dcc-buddy-rig-dark.svg
+    alt: 纸鹤翅膀上的关节链与控制环
   actions:
     - theme: brand
       text: 快速开始

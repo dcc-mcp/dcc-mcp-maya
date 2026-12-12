@@ -2,7 +2,7 @@
 set -e
 
 echo "========================================="
-echo " DCC-MCP-Maya Uninstaller"
+echo " DCC Buddy for Maya Uninstaller"
 echo "========================================="
 echo
 

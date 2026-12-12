@@ -2,12 +2,13 @@
 layout: home
 
 hero:
-  name: dcc-mcp-maya
-  text: AI-Powered Maya Automation
-  tagline: Run Maya through the standard sidecar gateway, with progressive typed MCP tools and a Maya-safe dispatcher bridge.
+  name: DCC Buddy for Maya
+  text: Rig and animate with MCP
+  tagline: Inspect joints, edit animation curves and check a pose. The sidecar handles MCP requests while Maya runs scene operations on its main thread.
   image:
-    src: /logo.svg
-    alt: dcc-mcp-maya
+    light: /dcc-buddy-rig-light.svg
+    dark: /dcc-buddy-rig-dark.svg
+    alt: Folded crane with wing joints and rig controls
   actions:
     - theme: brand
       text: Quick Start

@@ -1,0 +1,47 @@
+{
+  "product": "DCC Buddy",
+  "host": "maya",
+  "source": "dcc-mcp/artwork",
+  "version": "0.2.0-rc.1",
+  "manifest": "studio/adapters/manifest.json",
+  "status": "candidate",
+  "assets": [
+    {
+      "path": "docs/assets/dcc-buddy-maya-compact-dark.svg",
+      "source": "studio/adapters/maya/compact-dark.svg",
+      "sha256": "e8dcf391cdd39f8f7f2edffebedf2ca3f5dfc0269e2103fe27b2d4d491e87e6a"
+    },
+    {
+      "path": "docs/assets/dcc-buddy-maya-compact.svg",
+      "source": "studio/adapters/maya/compact-light.svg",
+      "sha256": "6876b3b9fbe0620da0ced6c79cb49c7c15207d3b330bd9232b408abd6f5f6bce"
+    },
+    {
+      "path": "docs/assets/dcc-buddy-maya-dark.svg",
+      "source": "studio/adapters/maya/lockup-dark.svg",
+      "sha256": "01acd1984a03e97a2552820289d2e9c86cfdea06d14643fcdf35968dd2ccdcab"
+    },
+    {
+      "path": "docs/assets/dcc-mcp-maya.svg",
+      "source": "studio/adapters/maya/lockup-light.svg",
+      "sha256": "717668b3c27f6aec9934615f6985c67a0b20e010cd1977af5b54241f9a2245ca"
+    },
+    {
+      "path": "docs/public/dcc-buddy-rig-dark.svg",
+      "source": "studio/adapters/maya/workflow-dark.svg",
+      "sha256": "eb28ff02ba24f6b64a1792bcd2da1a0037093401c21891c1517bf933e000355c"
+    },
+    {
+      "path": "docs/public/dcc-buddy-rig-light.svg",
+      "source": "studio/adapters/maya/workflow-light.svg",
+      "sha256": "48c4cec6ebe893552cb5557ac6d3887bf5bc665b88f9d58c05a8ab34b35f2d86"
+    },
+    {
+      "path": "docs/public/logo.svg",
+      "source": "studio/adapters/maya/icon-dark.svg",
+      "sha256": "56bb0882ed06e3aefdf8cbb763e26c56233849b81904a9b6e8f38392d40b46f2"
+    }
+  ],
+  "revision": "93d5f7b55ddb6877c1e3857d3e64252e6b17d667",
+  "manifestSha256": "29e3a18cd433cdf2c53e8a2fc39cbd134d61b2cbda1989c59490e35a804f4e74"
+}

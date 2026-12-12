@@ -1,13 +1,20 @@
-# dcc-mcp-maya
+# DCC Buddy for Maya
 
 <p align="center">
-  <img src="docs/assets/dcc-mcp-maya.svg" alt="DCC-MCP · MAYA" width="600">
+  <picture>
+    <source media="(max-width: 540px) and (prefers-color-scheme: dark)" srcset="docs/assets/dcc-buddy-maya-compact-dark.svg">
+    <source media="(max-width: 540px)" srcset="docs/assets/dcc-buddy-maya-compact.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dcc-buddy-maya-dark.svg">
+    <img src="docs/assets/dcc-mcp-maya.svg" alt="DCC Buddy for Maya — rigging a folded crane with joints and control rings" width="600">
+  </picture>
 </p>
+
+Use `dcc-mcp-maya` to inspect a scene, set up a rig or key an animation through the Model Context Protocol (MCP). The default sidecar handles MCP requests while Maya runs scene operations on its main thread.
 
 <!-- dcc-mcp-agent-quickstart:start -->
 ## Use Maya with AI agents
 
-Install the official DCC-MCP Agent Skill. Codex users can use the native plugin
+Install the official DCC Buddy Agent Skill. Codex users can use the native plugin
 marketplace:
 
 ```powershell
@@ -35,14 +42,14 @@ The list must include `dcc_type=maya`. If it does not, follow the
 
 <!-- dcc-mcp-coverage-pointer:start -->
 <!-- Generated from dcc-mcp-catalog.yml by scripts/generate_adapter_pointer.py in dcc-mcp/dcc-mcp-core. Do not edit by hand. -->
-## Part of the DCC-MCP host matrix
+## Part of the DCC Buddy host matrix
 
-**dcc-mcp-maya** — Core Maya adapter for DCC-MCP — gateway-managed instance,
+**dcc-mcp-maya** — Core Maya adapter for DCC Buddy — gateway-managed instance,
 mayapy-based MCP server.
 
-It is one of **49 host adapters** in the DCC-MCP catalog. Every adapter speaks the same
-MCP protocol and builds on the same core runtime contract; each one exposes the tools
-its own host needs on top of that.
+It is one of **49 host adapters** in the DCC Buddy catalog. Every adapter speaks the
+same MCP protocol and builds on the same core runtime contract; each one exposes the
+tools its own host needs on top of that.
 
 - [All host adapters and install metadata](https://dcc-mcp.github.io/ecosystem)
 - [Host matrix on the core README](https://github.com/dcc-mcp/dcc-mcp-core#readme)

@@ -95,8 +95,8 @@ prove that the editor viewport is visible: Maya can serve tools while its Home
 window covers the editor. Report those two observations separately; do not
 change `/v1/readyz` to reject a working session just because Home is open.
 
-For application observations and input, use the project `dcc-cua` / DCC-MCP
-`ui-control` route. Report the runtime version and exact PID/HWND before the
+For application observations and input, use the project `dcc-cua` provider
+through the `ui-control` route in DCC Buddy. Report the runtime version and exact PID/HWND before the
 first observation. A supplied screenshot can suggest a state, but a live action
 requires a fresh observation bound to the actual process and window.
 
