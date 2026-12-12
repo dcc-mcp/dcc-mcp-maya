@@ -53,9 +53,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+from uuid import uuid4
 
 from dcc_mcp_maya._identity import normalize_instance_id
 from dcc_mcp_maya.sidecar._metadata import METADATA_FILE_FLAG, sidecar_supports_metadata_file
+from dcc_mcp_maya.sidecar._registration import Registration
 from dcc_mcp_maya.sidecar._resolver import (
     SidecarBinaryError,
     resolve_sidecar_binary,
@@ -126,6 +128,7 @@ class SidecarHandle:
     stdout_path: Optional[Path] = None
     stderr_path: Optional[Path] = None
     metadata_file: Optional[Path] = None
+    registration: Optional[Registration] = field(default=None, repr=False, compare=False)
 
     @property
     def is_alive(self) -> bool:
@@ -331,9 +334,15 @@ def start_sidecar(
         ) from exc
 
     gateway_remote_host, gateway_remote_port = resolve_gateway_remote_options(spawn_env)
+    try:
+        from dcc_mcp_core.deployment import confirm_sidecar_registration  # noqa: PLC0415
+    except ImportError:
+        confirm_sidecar_registration = None
     normalized_instance_id = normalize_instance_id(instance_id)
     if instance_id not in (None, "") and normalized_instance_id is None:
         logger.debug("Ignoring invalid sidecar instance_id %r; expected UUID", instance_id)
+    if confirm_sidecar_registration is not None and instance_id is None:
+        normalized_instance_id = str(uuid4())
 
     launch_kwargs = {
         "dcc_type": dcc_name,
@@ -407,6 +416,11 @@ def start_sidecar(
         stdout_path=stdio.get("stdout_path"),
         stderr_path=stdio.get("stderr_path"),
         metadata_file=passed_metadata_file,
+        registration=(
+            Registration(launch_contract, proc, confirm_sidecar_registration)
+            if confirm_sidecar_registration is not None
+            else None
+        ),
     )
 
 
@@ -431,6 +445,9 @@ def stop_sidecar(
             When ``None`` (production) calls
             :func:`dcc_mcp_core.qt_dispatcher.stop_qt_server`.
     """
+    registration = getattr(handle, "registration", None)
+    if registration is not None:
+        registration.detach()
     if handle.proc.poll() is None:
         try:
             handle.proc.terminate()
