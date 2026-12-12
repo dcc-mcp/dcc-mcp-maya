@@ -197,8 +197,10 @@ from dcc_mcp_maya.sidecar import (
     start_sidecar,
     stop_sidecar,
 )
+from dcc_mcp_maya.sidecar._registration import get_current_instance_id
 
 __all__ = [
+    "get_current_instance_id",
     "__version__",
     # Server
     "DEFAULT_PORT",
