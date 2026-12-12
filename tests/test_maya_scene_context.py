@@ -146,7 +146,8 @@ def test_get_scene_context_rejects_unsafe_names_and_attribute_without_node():
     assert wildcard["success"] is False
     assert expression["success"] is False
     assert detached_attribute["success"] is False
-    assert not any("exact" in call.kwargs for call in cmds.ls.call_args_list)
+    # ``call.kwargs`` is Python 3.8+; use ``call[1]`` for Maya 2022 / py37 CI.
+    assert not any("exact" in call[1] for call in cmds.ls.call_args_list)
 
 
 def test_get_scene_context_rejects_out_of_range_max_nodes():
@@ -189,8 +190,9 @@ def test_field_on_a_single_selected_object_uses_real_maya_flag_shapes():
     assert target["user_defined_attributes"][0]["locked"] is True
     assert target["user_defined_attributes"][0]["keyable"] is False
     assert target["attribute_connections"]["downstream"]["plugs"][0]["connected_plug"] == "|driven1.ty"
-    assert not any("exact" in call.kwargs for call in cmds.ls.call_args_list)
-    assert all("head" in call.kwargs for call in cmds.ls.call_args_list)
+    # ``call.kwargs`` is Python 3.8+; use ``call[1]`` for Maya 2022 / py37 CI.
+    assert not any("exact" in call[1] for call in cmds.ls.call_args_list)
+    assert all("head" in call[1] for call in cmds.ls.call_args_list)
 
 
 def test_string_values_never_enter_context_and_ambiguous_attributes_fail():
