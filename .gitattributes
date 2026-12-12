@@ -1,0 +1,5 @@
+# Preserve the reviewed SVG bytes across checkouts.
+/docs/assets/dcc-mcp-maya.svg text eol=lf
+/docs/assets/dcc-buddy-maya-*.svg text eol=lf
+/docs/public/logo.svg text eol=lf
+/docs/public/dcc-buddy-rig-*.svg text eol=lf

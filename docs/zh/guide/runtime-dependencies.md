@@ -1,6 +1,6 @@
 # Maya 运行时依赖
 
-Maya 提供 Python 解释器。Adapter 的必需运行时依赖仅包括标准库、Maya/插件拥有的模块和自家的 DCC-MCP Core/server。构建与开发依赖单独管理。可执行的仓库规则见 [AGENTS.md](https://github.com/dcc-mcp/dcc-mcp-maya/blob/main/AGENTS.md#adapter-runtime-dependency-boundary)。
+Maya 提供 Python 解释器。Adapter 的必需运行时依赖仅包括标准库、Maya/插件拥有的模块和自家的 DCC Buddy Core/server。构建与开发依赖单独管理。可执行的仓库规则见 [AGENTS.md](https://github.com/dcc-mcp/dcc-mcp-maya/blob/main/AGENTS.md#adapter-runtime-dependency-boundary)。
 
 ## 版本检查不再引入运行时包
 

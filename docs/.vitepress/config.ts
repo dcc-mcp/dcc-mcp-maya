@@ -4,8 +4,8 @@ import { defineConfig } from 'vitepress'
 const base = '/dcc-mcp-maya/'
 
 export default defineConfig({
-  title: 'dcc-mcp-maya',
-  description: 'AI-Powered Maya Automation via MCP Protocol',
+  title: 'DCC Buddy for Maya',
+  description: 'Use DCC Buddy to work with Maya scenes through the Model Context Protocol.',
   base,
 
   head: [

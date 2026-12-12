@@ -6,7 +6,7 @@
 
 ## Project
 
-**dcc-mcp-maya** — Embed a standards-compliant MCP Streamable HTTP server directly inside Autodesk Maya.
+**DCC Buddy for Maya** (`dcc-mcp-maya`) — Embed a standards-compliant MCP Streamable HTTP server directly inside Autodesk Maya.
 **Version:** 0.9.49 <!-- x-release-please-version -->
 **License:** MIT
 **Repo:** https://github.com/dcc-mcp/dcc-mcp-maya
@@ -142,7 +142,7 @@ Shutdown safety nets (issue #186):
 
 ## Maya 2027 native MCP
 
-* Maya 2027.3+ ships the Autodesk Assistant MCP server and a third-party MCP bridge (`127.0.0.1:27210-27219/mcp`, bearer token, user-opened each session). DCC-MCP coexists; only Maya's main thread is shared.
+* Maya 2027.3+ ships the Autodesk Assistant MCP server and a third-party MCP bridge (`127.0.0.1:27210-27219/mcp`, bearer token, user-opened each session). DCC Buddy coexists; only Maya's main thread is shared.
 * Read-only typed tool: `maya_dev__native_mcp_status` (never opens the bridge, never reads the token). Maya 2020-2026 report `unsupported`.
 * Registry/context contract: `native_mcp_bridge`, `native_mcp_bridge_url`, `native_mcp_bridge_tool_level`, `native_mcp_bridge_token_mode`, `native_mcp_bridge_probed_at_unix`, `native_mcp_assistant`.
 * The bridge cannot open in `mayapy` ("MCP is not available in this session"). Guide: `docs/guide/maya-2027-native-mcp.md`.

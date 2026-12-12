@@ -1,8 +1,15 @@
-# dcc-mcp-maya
+# DCC Buddy for Maya
 
-Autodesk Maya 的 [DCC Model Context Protocol](https://github.com/dcc-mcp/dcc-mcp-core) (MCP) 生态系统插件。
+<p align="center">
+  <picture>
+    <source media="(max-width: 540px) and (prefers-color-scheme: dark)" srcset="docs/assets/dcc-buddy-maya-compact-dark.svg">
+    <source media="(max-width: 540px)" srcset="docs/assets/dcc-buddy-maya-compact.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dcc-buddy-maya-dark.svg">
+    <img src="docs/assets/dcc-mcp-maya.svg" alt="DCC Buddy for Maya，纸鹤翅膀上的关节链与控制环" width="600">
+  </picture>
+</p>
 
-将符合标准的 **MCP Streamable HTTP 服务器**（2025-03-26 规范）直接嵌入 Maya — 无需外部网关或单独的 IPC 进程。
+通过 `dcc-mcp-maya` 适配器，AI 助手可以用模型上下文协议（MCP）查询 Maya 场景、编辑几何体和设置动画关键帧。默认的独立服务进程负责处理 MCP 请求，Maya 在主线程执行场景操作。
 
 [![CI](https://github.com/dcc-mcp/dcc-mcp-maya/actions/workflows/ci.yml/badge.svg)](https://github.com/dcc-mcp/dcc-mcp-maya/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/dcc-mcp/dcc-mcp-maya/graph/badge.svg)](https://codecov.io/gh/dcc-mcp/dcc-mcp-maya)

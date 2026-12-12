@@ -1,6 +1,6 @@
 # Maya 2027 原生 MCP
 
-Autodesk Maya 2027（2027.3 及以后）自带 MCP 服务。DCC-MCP 与之并行运行、
+Autodesk Maya 2027（2027.3 及以后）自带 MCP 服务。DCC Buddy 与之并行运行、
 互不冲突，并把原生服务状态上报给 gateway，让 agent 能从同一个 Maya 实例
 找到原生 bridge。
 
@@ -89,19 +89,19 @@ adpAssistant  -ai -aiAssistant on|off, -mcp -updateMCPServer <string> <int>
 
 `mcpBridge -query` 返回监听端口，bridge 关闭时返回 `0`。
 
-## 与 DCC-MCP 共存
+## 与 DCC Buddy 共存
 
-| 方面 | 原生 bridge | DCC-MCP | 是否冲突 |
+| 方面 | 原生 bridge | DCC Buddy | 是否冲突 |
 |------|-------------|---------|----------|
 | 端口 | 27210–27219 | 系统分配的实例端口、sidecar 端口、gateway 9765 | 否 |
 | 注册表 | 不写 `.dcc-mcp` | FileRegistry 行 | 否 |
 | 进程 | Maya 内 | Maya 内 + `dcc-mcp-server` sidecar | 否 |
 | 主线程 | 场景操作在主线程执行 | `affinity: main` 工具在主线程执行 | 互相排队 |
 
-唯一的共享资源是 Maya 主线程：原生工具的长调用会推迟 DCC-MCP 调用，反之
+唯一的共享资源是 Maya 主线程：原生工具的长调用会推迟 DCC Buddy 调用，反之
 亦然。不会出错；耗时操作请用 async。
 
-DCC-MCP 也不会触碰原生服务：
+DCC Buddy 也不会触碰原生服务：
 
 - 不打开、关闭或重新配置 bridge，不写任何 `mcp*` optionVar。
 - 不读取 bridge token，不调用任何 token 相关 flag。
@@ -181,7 +181,7 @@ Maya 没有 bridge 状态事件，但 Autodesk 自己的开关流程在每次打
 - bridge 服务期间，12 个并发的 `affinity: main` gateway 调用全部成功（最慢
   0.64 s），且都在 Maya 主线程执行。
 - 一个 6 s 的主线程调用执行期间，`affinity: any` 工具 0.01 s 完成。
-- 这些调用期间 bridge 对未鉴权请求持续返回 `401`；DCC-MCP 调用占住主线程时，
+- 这些调用期间 bridge 对未鉴权请求持续返回 `401`；DCC Buddy 调用占住主线程时，
   bridge 约 2 ms 返回。
 - 加载插件后 bridge 的打开确认对话框正常出现；适配器的对话框防护不会拦截原生
   对话框。
@@ -195,7 +195,7 @@ Maya 没有 bridge 状态事件，但 Autodesk 自己的开关流程在每次打
   `cmds.mcpBridge(open=True)` 报 `MCP is not available in this session.`
   （设置 optionVar 之前报 `the MCP bridge is not enabled in this session.`）。
   原生服务需要交互式 Maya GUI。`mayapy` 中探测结果为 `stopped`。
-- **不提供自动开启。** Autodesk 设计为每次会话由用户主动开启，DCC-MCP 不提供
+- **不提供自动开启。** Autodesk 设计为每次会话由用户主动开启，DCC Buddy 不提供
   开启方式。
 - **旧版 dcc-mcp-core。** dcc-mcp-core 0.22.x 及更早版本下，sidecar 注册行不含
   `native_mcp_*` 键，`version` 为 null（显示为 `maya@unknown-…`）。gateway 调用
@@ -209,7 +209,7 @@ Maya 没有 bridge 状态事件，但 Autodesk 自己的开关流程在每次打
 
 ## 验证状态
 
-| Maya | 原生 MCP | DCC-MCP 状态 |
+| Maya | 原生 MCP | DCC Buddy 状态 |
 |------|----------|--------------|
 | 2020–2026 | 无 | CI（2022–2025，`tahv/mayapy`） |
 | 2027.3 | Assistant + bridge | 本地已验证：单测、`mayapy` standalone E2E，以及隔离会话中与 bridge 的 GUI E2E（注册行 metadata 与线程路由需要上文所述的 core 版本）。暂无公开的 2027 CI 镜像。 |

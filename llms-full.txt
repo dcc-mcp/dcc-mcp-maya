@@ -38,7 +38,7 @@ server.stop()
 ```
 
 Plugin mode: copy `maya/plugin/dcc_mcp_maya_plugin.py` to a directory on `MAYA_PLUG_IN_PATH`.
-The server starts automatically when the plugin loads. In interactive mode a "DCC MCP" menu is added to Maya.
+The server starts automatically when the plugin loads. In interactive mode a "DCC Buddy" menu is added to Maya.
 
 **Bulk / batch (agents):** Prefer one `execute_python` loop for N imports/exports/naming; gateway `call_tools` / `/v1/call_batch` for ≤25 distinct tool steps. See root `AGENTS.md` § *Bulk import, export, and naming* and `examples/workflows/maya_bulk_rbd_fbx.md`.
 

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "dcc-mcp-maya"
 version = "0.9.49"
-description = "Maya plugin for the DCC Model Context Protocol (MCP) ecosystem — embeds a Streamable HTTP MCP server directly inside Maya"
+description = "DCC Buddy for Maya exposes scene, rigging and animation tools through the Model Context Protocol (MCP)"
 authors = [{ name = "Long Hao", email = "hal.long@outlook.com" }]
 readme = "README.md"
 license = { text = "MIT" }
@@ -85,6 +85,10 @@ maya = "dcc_mcp_maya:MayaMcpServer"
 
 [project.scripts]
 dcc-mcp-maya = "dcc_mcp_maya.install:main"
+
+[tool.hatch.build.targets.sdist]
+# Omit documentation images without excluding runtime resources or test fixtures.
+exclude = ["/docs/**/*.svg", "/docs/**/*.png", "/docs/**/*.webp"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/dcc_mcp_maya"]
