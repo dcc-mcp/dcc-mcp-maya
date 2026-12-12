@@ -132,7 +132,9 @@ def attribute_definitions(cmds: Any, node: str, limit: int) -> Tuple[List[Dict[s
         except (RuntimeError, TypeError, ValueError):
             unavailable.append("attribute_definition")
     omitted = len(names) - len(definitions)
-    if omitted:
+    # Failed reads also widen ``omitted``; only the attribute count exceeding
+    # the limit means the listing was actually truncated.
+    if len(names) > limit:
         unavailable.append("attribute_definitions_truncated")
     return definitions, unavailable, omitted
 

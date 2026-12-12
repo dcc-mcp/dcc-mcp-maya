@@ -145,9 +145,16 @@ def get_scene_context(
     unavailable = set()  # type: set
     selection_limit = min(max_nodes, MAX_MAX_NODES)
     try:
+        # A failed query is unknown, not "clean": keep ``None`` and mark it so
+        # consumers cannot mistake an error for a confirmed unmodified scene.
+        modified = _safe_call(None, cmds.file, query=True, modified=True)
+        if modified is None:
+            unavailable.add("scene_modified")
+        else:
+            modified = bool(modified)
         scene = {
             "file_basename": _scene_basename(cmds),
-            "modified": bool(_safe_call(False, cmds.file, query=True, modified=True)),
+            "modified": modified,
             "up_axis": _safe_call(None, cmds.upAxis, query=True, axis=True),
             "linear_unit": _safe_call(None, cmds.currentUnit, query=True, linear=True),
             "frame": _safe_call(None, cmds.currentTime, query=True),

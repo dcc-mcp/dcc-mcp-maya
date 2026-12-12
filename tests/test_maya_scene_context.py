@@ -218,3 +218,67 @@ def test_numeric_values_are_finite_and_limited_to_supported_components():
         cmds.getAttr.side_effect = lambda plug, _kind=kind, _value=value, **opts: _kind if opts.get("type") else _value
         result, _ = scalar_or_vector(cmds, "|pCube1", "width")
         assert (result and result["value"]) == accepted
+
+
+def test_attribute_definitions_flags_truncation_only_when_count_exceeds_limit():
+    from dcc_mcp_maya._scene_context_values import attribute_definitions
+
+    cmds = MagicMock()
+    cmds.listAttr.return_value = ["good", "broken"]
+
+    def _get_attr(plug, **kwargs):
+        if "broken" in plug:
+            raise RuntimeError("read failed")
+        return "double"
+
+    cmds.getAttr.side_effect = _get_attr
+
+    definitions, unavailable, omitted = attribute_definitions(cmds, "|pCube1", limit=32)
+
+    assert [item["name"] for item in definitions] == ["good"]
+    assert omitted == 1
+    assert "attribute_definition" in unavailable
+    assert "attribute_definitions_truncated" not in unavailable
+
+
+def test_attribute_definitions_flags_truncation_when_count_exceeds_limit():
+    from dcc_mcp_maya._scene_context_values import attribute_definitions
+
+    cmds = MagicMock()
+    cmds.listAttr.return_value = ["a", "b", "c"]
+    cmds.getAttr.return_value = "double"
+
+    definitions, unavailable, omitted = attribute_definitions(cmds, "|pCube1", limit=2)
+
+    assert len(definitions) == 2
+    assert omitted == 1
+    assert "attribute_definitions_truncated" in unavailable
+
+
+def test_modified_query_failure_is_unknown_not_clean():
+    cmds = _cmds(selection=["|pCube1"])
+
+    def _file(**kwargs):
+        if kwargs.get("sceneName"):
+            return "C:/show/hero.ma"
+        if kwargs.get("modified"):
+            raise RuntimeError("query failed")
+        return False
+
+    cmds.file.side_effect = _file
+
+    answer = load_and_call(SCRIPT, cmds, "main")
+
+    assert answer["success"]
+    assert answer["context"]["scene"]["modified"] is None
+    assert "scene_modified" in answer["context"]["unavailable"]
+
+
+def test_modified_query_success_preserves_false_for_clean_scene():
+    cmds = _cmds(selection=["|pCube1"])
+
+    answer = load_and_call(SCRIPT, cmds, "main")
+
+    assert answer["success"]
+    assert answer["context"]["scene"]["modified"] is False
+    assert "scene_modified" not in answer["context"]["unavailable"]
