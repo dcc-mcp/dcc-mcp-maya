@@ -180,6 +180,35 @@ tools:
         default: full
         description: Payload/cost profile. lightweight omits node_ref and transform
           fields; standard includes node_ref; full preserves the historical payload.
+- name: get_scene_context
+  description: Return bounded read-only scene evidence for model judgement, with
+    an optional exact node and attribute. No wildcards or expressions are accepted.
+  execution: sync
+  affinity: main
+  annotations:
+    read_only_hint: true
+    idempotent_hint: true
+    destructive_hint: false
+    open_world_hint: false
+  group: core
+  input_schema:
+    type: object
+    additionalProperties: false
+    properties:
+      node_name:
+        type: string
+        maxLength: 512
+        description: Exact node name or full DAG path. Omit to use a single unambiguous selection.
+      attribute:
+        type: string
+        maxLength: 512
+        description: Exact attribute name on the target node. Requires node_name or a single selection.
+      max_nodes:
+        type: integer
+        minimum: 1
+        maximum: 80
+        default: 40
+        description: Maximum number of DAG nodes and selection entries returned.
 - name: find_by_pattern
   description: Find nodes by Maya wildcard pattern, defaulting to transform nodes
     so object searches exclude shapes and animation curves.
@@ -263,6 +292,29 @@ tools:
         type: boolean
         default: true
         description: Include Maya built-in cameras (persp, top, front, side).
+- name: get_model_views
+  description: Read bounded world-space mesh data for external multi-view inspection.
+    The current viewport is included only when explicitly requested.
+  execution: sync
+  affinity: main
+  annotations:
+    read_only_hint: true
+    idempotent_hint: true
+    destructive_hint: false
+    open_world_hint: false
+  group: core
+  input_schema:
+    type: object
+    additionalProperties: false
+    properties:
+      node_name:
+        type: string
+        maxLength: 512
+        description: Exact mesh node name or full DAG path. Omit to use a single selection.
+      include_viewport:
+        type: boolean
+        default: false
+        description: Also read the pixels of the current Maya viewport, including other visible objects.
 - name: look_through_camera
   description: Switch a model panel to look through a camera.
   execution: sync

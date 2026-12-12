@@ -3,7 +3,9 @@ groups:
   description: "Core read-only scene queries \u2014 always active in minimal mode"
   default_active: true
   tools:
+  - get_scene_context
   - get_scene_info
+  - get_model_views
   - get_selection
   - get_session_info
 - name: scene-management

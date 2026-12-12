@@ -34,7 +34,7 @@ cameras, create/edit cameras, set frame rate, etc.
 ## Groups
 
 - **core** (`default_active: true`) — Read-only scene queries (`get_scene_info`,
-  `get_selection`, `get_session_info`). Active in minimal mode.
+  `get_scene_context`, `get_model_views`, `get_selection`, `get_session_info`). Active in minimal mode.
 - **scene-management** (deactivated in minimal mode) — write-side tools:
   open / save / group / parent / camera / set selection, etc. Activate with
   `activate_group("scene-management")` when the agent needs to mutate the
@@ -48,6 +48,8 @@ cameras, create/edit cameras, set frame rate, etc.
 - `list_objects` — List objects in the current Maya scene
 - `get_selection` — Return the current Maya selection
 - `get_scene_info` — Return a hierarchical DAG description of the current scene
+- `get_scene_context` — Return bounded scene evidence for one exact node or a single selection
+- `get_model_views` — Read one bounded mesh for off-thread geometry projections. Only an explicit include_viewport request also captures the current model panel
 - `get_session_info` — Return Maya version, scene path, and basic stats
 - `set_selection` — Set the active Maya selection
 - `group_objects` — Group a list of objects under a new group node
