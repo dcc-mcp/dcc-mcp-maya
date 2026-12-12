@@ -65,26 +65,23 @@ def _registry_directory(registry_base: Optional[PathLike] = None) -> Path:
 @contextmanager
 def _maya_launch_guard() -> Iterator[Optional[str]]:
     """Hold a per-user claim from process inventory through spawning."""
+    from dcc_mcp_maya._native_mcp_registry import _lock_byte, _unlock_byte  # noqa: PLC0415
+
     try:
         stream = _MAYA_GUI_LOCK_PATH.open("a+b")
     except OSError:
         yield "launch_lock_unavailable"
         return
     with stream:
-        try:
-            if os.name == "nt":
-                import msvcrt  # noqa: PLC0415
-
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl  # noqa: PLC0415
-
-                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        stream.seek(0)
+        if not _lock_byte(stream, timeout_secs=0.0):
             yield "launch_in_progress"
             return
-        yield None
+        try:
+            yield None
+        finally:
+            stream.seek(0)
+            _unlock_byte(stream)
 
 
 def _local_maya_pids(executable: Path) -> tuple[int, ...]:
