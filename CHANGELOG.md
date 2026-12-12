@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.9.50](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.49...v0.9.50) (2026-12-12)
+
+
+### Features
+
+* expose bounded Maya scene and mesh evidence ([8fd3c26](https://github.com/dcc-mcp/dcc-mcp-maya/commit/8fd3c263b41b77ee5a4701868a75e3bafe7cde5d))
+* refresh DCC Buddy branding for Maya ([19f63f4](https://github.com/dcc-mcp/dcc-mcp-maya/commit/19f63f4b591dfb9c227d79465a5b00595460c9e0))
+* refresh DCC Buddy branding for Maya ([9aca76f](https://github.com/dcc-mcp/dcc-mcp-maya/commit/9aca76f2a275816793f00849a0c98e3eb73679c6))
+
+
+### Bug Fixes
+
+* correct truncation marker and unknown modified state in scene context ([7f9d70d](https://github.com/dcc-mcp/dcc-mcp-maya/commit/7f9d70d1e80416ff471d991cb4f1cc70d7b37377))
+* use py37-safe call kwargs access in scene context test ([6121cce](https://github.com/dcc-mcp/dcc-mcp-maya/commit/6121cce8b2d85a50dd9b9fef6ce232bab7a0e7ee))
+
+
+### Documentation
+
+* pin the reviewed DCC Buddy quickstart generator ([b17e867](https://github.com/dcc-mcp/dcc-mcp-maya/commit/b17e867572c9fcf5b477f3b7d5b55fbe535c19d8))
+* **skills:** add canonical 5-stage rigging standards to maya-rigging ([#649](https://github.com/dcc-mcp/dcc-mcp-maya/issues/649)) ([c1b2d97](https://github.com/dcc-mcp/dcc-mcp-maya/commit/c1b2d977443bdd0911bf1e534b0fdf715b5edf2f))
+
 ## [0.9.49](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.48...v0.9.49) (2026-12-11)
 
 
