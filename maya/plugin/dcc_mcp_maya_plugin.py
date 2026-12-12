@@ -920,6 +920,7 @@ def _maybe_spawn_sidecar() -> bool:
             start_sidecar,
         )
         from dcc_mcp_maya.sidecar._metadata import resolve_native_mcp_metadata_file  # noqa: PLC0415
+        from dcc_mcp_maya.sidecar._registration import publish_current_sidecar  # noqa: PLC0415
     except ImportError:
         # Package unavailable (older dcc-mcp-maya wheel) — silent no-op.
         # The in-process server remains available when the sidecar package
@@ -975,6 +976,7 @@ def _maybe_spawn_sidecar() -> bool:
         "succeeded",
         sidecar_pid=getattr(_sidecar_handle.proc, "pid", None),
     )
+    publish_current_sidecar(getattr(_sidecar_handle, "registration", None))
     _attach_sidecar_metadata_sink(_sidecar_handle)
     _print_sidecar_info(_sidecar_handle)
     _probe_gateway_health_deferred(_sidecar_handle)
@@ -1275,6 +1277,12 @@ def _stop_sidecar_if_running() -> None:
     """
     global _sidecar_handle
 
+    try:
+        from dcc_mcp_maya.sidecar._registration import publish_current_sidecar  # noqa: PLC0415
+    except ImportError:
+        pass  # Older adapter packages have no published registration.
+    else:
+        publish_current_sidecar(None)
     _close_sidecar_metadata_sink()
     if _sidecar_handle is None:
         return

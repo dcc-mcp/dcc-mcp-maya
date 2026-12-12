@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import keyword
 import math
@@ -15,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Union
@@ -26,6 +28,7 @@ PathLike = Union[str, Path]
 
 ENV_GUI_BOOTSTRAP_LOG = "DCC_MCP_MAYA_BOOTSTRAP_LOG"
 PLUGIN_NAME = "dcc_mcp_maya_plugin"
+_MAYA_GUI_LOCK_PATH = Path(tempfile.gettempdir()) / "dcc-mcp-maya-gui-launch.lock"
 
 _MAYA_GUI_BOOTSTRAP_PYTHON = (
     "import maya.cmds as cmds; "
@@ -59,7 +62,77 @@ def _registry_directory(registry_base: Optional[PathLike] = None) -> Path:
     return Path(registry_base if registry_base is not None else default_registry_dir()).resolve()
 
 
-def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Optional[Dict[str, Any]]:
+@contextmanager
+def _maya_launch_guard() -> Iterator[Optional[str]]:
+    """Hold a per-user claim from process inventory through spawning."""
+    from dcc_mcp_maya._native_mcp_registry import _lock_byte, _unlock_byte  # noqa: PLC0415
+
+    try:
+        stream = _MAYA_GUI_LOCK_PATH.open("a+b")
+    except OSError:
+        yield "launch_lock_unavailable"
+        return
+    with stream:
+        stream.seek(0)
+        if not _lock_byte(stream, timeout_secs=0.0):
+            yield "launch_in_progress"
+            return
+        try:
+            yield None
+        finally:
+            stream.seek(0)
+            _unlock_byte(stream)
+
+
+def _local_maya_pids(executable: Path) -> tuple[int, ...]:
+    """Read local GUI process identities even before Core registration."""
+    names = {"maya", "maya.bin", "maya.exe", executable.name.casefold()}
+    if os.name == "nt":
+        tasklist = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tasklist.exe"
+        result = subprocess.run(
+            [os.fspath(tasklist), "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=5,
+            check=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return tuple(
+            int(row[1])
+            for row in csv.reader(result.stdout.splitlines())
+            if len(row) > 1 and row[0].casefold() in names and row[1].isdigit()
+        )
+
+    result = subprocess.run(
+        ["ps", "-A", "-o", "pid=", "-o", "comm="],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=5,
+        check=True,
+    )
+    return tuple(
+        int(parts[0])
+        for parts in (line.split(None, 1) for line in result.stdout.splitlines())
+        if len(parts) == 2 and parts[0].isdigit() and Path(parts[1]).name.casefold() in names
+    )
+
+
+def _blocked_launch(reason: str, log_path: PathLike) -> Dict[str, Any]:
+    return {
+        "ready": False,
+        "reused": False,
+        "reuse_action": "blocked",
+        "reuse_reason": reason,
+        "bootstrap_log": os.fspath(log_path),
+        "next_action": "wait_for_registration_or_select_instance",
+    }
+
+
+def _reusable_instance_result(
+    registry_dir: PathLike, log_path: PathLike, executable: Path, *, replace_scene: bool = False
+) -> Optional[Dict[str, Any]]:
     """Decide whether an existing routable Maya can continue a task.
 
     Returns a routing hint only; the scene operation itself is executed by
@@ -69,23 +142,36 @@ def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Opt
     launcher never spawns a duplicate host or claims a scene action it did not
     perform.
     """
+    from dcc_mcp_maya._identity import normalize_instance_id  # noqa: PLC0415
+
+    services_path = Path(registry_dir) / "services.json"
+    try:
+        payload = json.loads(services_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        payload = []
+    except (ValueError, OSError):
+        return _blocked_launch("registry_inventory_unavailable", log_path)
     try:
         from dcc_mcp_core._runtime.instance_reuse import (  # noqa: PLC0415
             ATTACH,
             BLOCKED,
+            LAUNCH,
             NEW_SCENE,
             ObservedInstance,
+            ObservedProcess,
             decide_instance_reuse,
         )
     except ImportError:
-        return None
-
-    services_path = Path(registry_dir) / "services.json"
-    if not services_path.is_file():
-        return None
-    try:
-        payload = json.loads(services_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+        try:
+            pending = _local_maya_pids(executable)
+        except (OSError, subprocess.SubprocessError):
+            return _blocked_launch("process_inventory_unavailable", log_path)
+        if pending:
+            return _blocked_launch("pending_instance_registration", log_path)
+        for row in _iter_registry_entries(payload):
+            metadata = row.get("metadata")
+            if row.get("dcc_type") == "maya" or (isinstance(metadata, dict) and metadata.get("dcc_type") == "maya"):
+                return _blocked_launch("core_reuse_api_unavailable", log_path)
         return None
 
     observations = []
@@ -97,7 +183,7 @@ def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Opt
         dcc_type = entry.get("dcc_type") or metadata.get("dcc_type")
         if dcc_type != "maya":
             continue
-        instance_id = entry.get("instance_id") or entry.get("id")
+        instance_id = normalize_instance_id(entry.get("instance_id") or entry.get("id"))
         pid = entry.get("host_pid") or metadata.get("host_pid") or entry.get("pid")
         pid_value = 0
         if isinstance(pid, int) or (isinstance(pid, str) and pid.isdigit()):
@@ -112,33 +198,37 @@ def _reusable_instance_result(registry_dir: PathLike, log_path: PathLike) -> Opt
         # and never as a successful reuse.
         # Only an explicit "ready" dispatch status is routable; a missing or
         # empty status must never be assumed ready.
-        routable = bool(mcp_url) and str(metadata.get("dispatch_status") or "").strip().lower() == "ready"
+        routable = (
+            bool(instance_id and mcp_url) and str(metadata.get("dispatch_status") or "").strip().lower() == "ready"
+        )
         observations.append(
             ObservedInstance(
                 instance_id=str(instance_id) if instance_id else "",
                 dcc_type="maya",
                 pid=pid_value,
                 routable=routable,
+                scene_dirty=str(metadata.get("scene_dirty", "")).lower() in {"1", "true", "yes"},
             )
         )
         if routable:
             routes[str(instance_id)] = str(mcp_url)
-    if not observations:
+    decision = decide_instance_reuse(observations, "maya", replace_scene=replace_scene)
+    if decision.action == LAUNCH:
+        try:
+            local_processes = tuple(ObservedProcess("maya", pid) for pid in _local_maya_pids(executable))
+        except (OSError, subprocess.SubprocessError):
+            return _blocked_launch("process_inventory_unavailable", log_path)
+        decision = decide_instance_reuse(
+            observations, "maya", replace_scene=replace_scene, local_processes=local_processes
+        )
+    if decision.action == LAUNCH:
         return None
-
-    decision = decide_instance_reuse(observations, "maya")
-    if decision.action == BLOCKED:
-        return {
-            "ready": False,
-            "reused": False,
-            "reuse_action": "blocked",
-            "reuse_reason": decision.reason,
-            "bootstrap_log": os.fspath(log_path),
-            "next_action": "wait_for_registration_or_select_instance",
-        }
-    if decision.action not in (ATTACH, NEW_SCENE):
-        return None
+    if decision.action == BLOCKED or decision.action not in (ATTACH, NEW_SCENE):
+        return _blocked_launch(decision.reason, log_path)
+    if decision.action == NEW_SCENE and not replace_scene:
+        return _blocked_launch("scene_replacement_not_requested", log_path)
     return {
+        "ready": decision.action == ATTACH,
         "reused": True,
         "reuse_action": decision.action,
         "instance_id": decision.instance_id,
@@ -226,8 +316,11 @@ def launch_maya_gui(
     registry_base: Optional[PathLike] = None,
     log_path: Optional[PathLike] = None,
     bootstrap_module: Optional[str] = None,
+    replace_scene: bool = False,
 ) -> Dict[str, Any]:
-    """Launch with an optional trusted bootstrap module and a bounded diagnosis."""
+    """Reuse an existing GUI without changing its scene unless explicitly requested."""
+    if type(replace_scene) is not bool:
+        raise ValueError("replace_scene must be a boolean")
     launch_args = build_maya_launch_args(maya_executable, bootstrap_module=bootstrap_module)
     timeout = float(timeout_secs)
     if not math.isfinite(timeout):
@@ -242,21 +335,28 @@ def launch_maya_gui(
         else Path(tempfile.gettempdir()) / "dcc-mcp-maya" / "gui-bootstrap-{}.jsonl".format(uuid.uuid4().hex)
     )
     resolved_registry_base = _registry_directory(registry_base)
-    # An explicit trusted bootstrap module must run in a fresh process; reusing
-    # an existing instance would silently skip that configured entry point.
-    if bootstrap_module is None:
-        reusable = _reusable_instance_result(resolved_registry_base, resolved_log_path)
+    env = os.environ.copy()
+    env[ENV_GUI_BOOTSTRAP_LOG] = os.fspath(resolved_log_path)
+    env["DCC_MCP_REGISTRY_DIR"] = os.fspath(resolved_registry_base)
+    launch_args[0] = os.fspath(executable)
+    # A trusted bootstrap module explicitly opts into a fresh host.
+    if bootstrap_module is not None:
+        process = subprocess.Popen(launch_args, env=env)
+    else:
+        with _maya_launch_guard() as blocked:
+            if blocked:
+                return _blocked_launch(blocked, resolved_log_path)
+            reusable = _reusable_instance_result(
+                resolved_registry_base, resolved_log_path, executable, replace_scene=replace_scene
+            )
+            if reusable is None:
+                process = subprocess.Popen(launch_args, env=env)
         if reusable is not None:
             if reusable.get("reuse_action") == "new_scene":
                 call = _call_tool(reusable.get("mcp_url") or "", "new_scene")
                 reusable["scene_result"] = call
                 reusable["ready"] = bool(call.get("ok"))
             return reusable
-    env = os.environ.copy()
-    env[ENV_GUI_BOOTSTRAP_LOG] = os.fspath(resolved_log_path)
-    env["DCC_MCP_REGISTRY_DIR"] = os.fspath(resolved_registry_base)
-    launch_args[0] = os.fspath(executable)
-    process = subprocess.Popen(launch_args, env=env)
     result = probe_gui_readiness(
         log_path=resolved_log_path,
         registry_dir=resolved_registry_base,
@@ -579,6 +679,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     launch_parser.add_argument("--timeout", type=float, default=120.0)
     launch_parser.add_argument("--registry-dir", dest="registry_base")
     launch_parser.add_argument("--log-path")
+    launch_parser.add_argument(
+        "--new-scene", action="store_true", help="Explicitly request a new scene when reusing a clean Maya instance"
+    )
     launch_parser.add_argument("--bootstrap-module", help="operator-owned Python module with bootstrap_in_maya()")
 
     probe_parser = subparsers.add_parser("probe", help="probe an already launched diagnostic bootstrap")
@@ -600,6 +703,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 registry_base=args.registry_base,
                 log_path=args.log_path,
                 bootstrap_module=args.bootstrap_module,
+                replace_scene=args.new_scene,
             )
         else:
             result = probe_gui_readiness(

@@ -23,6 +23,12 @@ from dcc_mcp_maya.gui_bootstrap import (
 )
 
 
+@pytest.fixture(autouse=True)
+def isolate_local_launch_inventory(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_bootstrap, "_MAYA_GUI_LOCK_PATH", tmp_path / "maya-launch.lock")
+    monkeypatch.setattr(gui_bootstrap, "_local_maya_pids", lambda executable: ())
+
+
 def test_maya_gui_launch_args_use_one_fixed_lowest_priority_bootstrap() -> None:
     args = build_maya_launch_args("C:/Program Files/Autodesk/Maya2025/bin/maya.exe")
 
@@ -317,6 +323,8 @@ def _install_fake_reuse_rule(monkeypatch, action: str) -> None:
     module.ATTACH = "attach"
     module.NEW_SCENE = "new_scene"
     module.BLOCKED = "blocked"
+    module.LAUNCH = "launch"
+    module.ObservedProcess = lambda dcc_type, pid: SimpleNamespace(dcc_type=dcc_type, pid=pid)
 
     class ObservedInstance:
         def __init__(self, *, instance_id, dcc_type, pid=0, routable=True, scene_dirty=False):
@@ -326,13 +334,19 @@ def _install_fake_reuse_rule(monkeypatch, action: str) -> None:
             self.routable = routable
             self.scene_dirty = scene_dirty
 
-    def decide(observations, dcc_type, **_kwargs):
+    def decide(observations, dcc_type, *, replace_scene=True, local_processes=()):
         routable = [item for item in observations if item.routable]
         if not routable:
-            return SimpleNamespace(action="blocked", instance_id=None, pid=0, reason="pending_instance_registration")
+            if observations or local_processes:
+                return SimpleNamespace(
+                    action="blocked", instance_id=None, pid=0, reason="pending_instance_registration"
+                )
+            return SimpleNamespace(action="launch")
         first = routable[0]
+        if replace_scene and first.scene_dirty:
+            return SimpleNamespace(action="save_first", reason="scene_dirty")
         return SimpleNamespace(
-            action=action,
+            action=action if replace_scene else "attach",
             instance_id=first.instance_id,
             pid=first.pid,
             reason="scene_clean",
@@ -343,7 +357,51 @@ def _install_fake_reuse_rule(monkeypatch, action: str) -> None:
     monkeypatch.setitem(sys.modules, "dcc_mcp_core._runtime.instance_reuse", module)
 
 
-def test_existing_routable_maya_is_reused_without_spawning_a_host(tmp_path, monkeypatch) -> None:
+def test_local_maya_pending_registration_blocks_spawn_without_registry(tmp_path, monkeypatch) -> None:
+    _install_fake_reuse_rule(monkeypatch, "new_scene")
+    executable = tmp_path / "maya.exe"
+    executable.touch()
+    monkeypatch.setattr(gui_bootstrap, "_local_maya_pids", lambda _: (4126,))
+    popen = MagicMock()
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+
+    result = launch_maya_gui(maya_executable=executable, registry_base=tmp_path / "registry")
+
+    assert result["reuse_action"] == "blocked"
+    assert result["reuse_reason"] == "pending_instance_registration"
+    popen.assert_not_called()
+
+
+def test_maya_launch_blocks_when_process_inventory_fails(tmp_path, monkeypatch) -> None:
+    _install_fake_reuse_rule(monkeypatch, "new_scene")
+    executable = tmp_path / "maya.exe"
+    executable.touch()
+    monkeypatch.setattr(gui_bootstrap, "_local_maya_pids", MagicMock(side_effect=OSError))
+    popen = MagicMock()
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+
+    result = launch_maya_gui(maya_executable=executable, registry_base=tmp_path / "registry")
+
+    assert result["reuse_reason"] == "process_inventory_unavailable"
+    popen.assert_not_called()
+
+
+def test_an_in_progress_boot_claim_blocks_a_second_launcher(tmp_path, monkeypatch) -> None:
+    executable = tmp_path / "maya.exe"
+    executable.touch()
+    popen = MagicMock()
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
+
+    with gui_bootstrap._maya_launch_guard() as blocked:
+        assert blocked is None
+        result = launch_maya_gui(maya_executable=executable, registry_base=tmp_path / "another-registry")
+
+    assert result["reuse_reason"] == "launch_in_progress"
+    popen.assert_not_called()
+
+
+@pytest.mark.parametrize("replace_scene", [False, True])
+def test_existing_routable_maya_is_reused_without_spawning_a_host(tmp_path, monkeypatch, replace_scene) -> None:
     _install_fake_reuse_rule(monkeypatch, "new_scene")
     maya_executable = tmp_path / "maya.exe"
     maya_executable.write_bytes(b"")
@@ -383,16 +441,20 @@ def test_existing_routable_maya_is_reused_without_spawning_a_host(tmp_path, monk
         log_path=log_path,
         registry_base=registry_base,
         timeout_secs=0.1,
+        **({"replace_scene": True} if replace_scene else {}),
     )
 
     assert result["reused"] is True
-    assert result["reuse_action"] == "new_scene"
+    assert result["reuse_action"] == ("new_scene" if replace_scene else "attach")
     assert result["maya_pid"] == 4125
     assert result["instance_id"] == "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
     assert result["ready"] is True
-    # The new_scene operation must actually be dispatched to the chosen instance.
-    assert dispatched == {"url": "http://127.0.0.1:18080/mcp", "tool": "new_scene"}
-    assert result["scene_result"]["ok"] is True
+    if replace_scene:
+        assert dispatched == {"url": "http://127.0.0.1:18080/mcp", "tool": "new_scene"}
+        assert result["scene_result"]["ok"] is True
+    else:
+        assert not dispatched
+        assert "scene_result" not in result
     popen.assert_not_called()
 
 
@@ -457,6 +519,8 @@ def test_ambiguous_candidates_are_blocked_not_spawned(tmp_path, monkeypatch) -> 
     module.ATTACH = "attach"
     module.NEW_SCENE = "new_scene"
     module.BLOCKED = "blocked"
+    module.LAUNCH = "launch"
+    module.ObservedProcess = lambda dcc_type, pid: SimpleNamespace(dcc_type=dcc_type, pid=pid)
 
     class ObservedInstance:
         def __init__(self, *, instance_id, dcc_type, pid=0, routable=True, scene_dirty=False):
@@ -1010,3 +1074,26 @@ def test_probe_waits_only_until_the_target_registry_row_becomes_ready(tmp_path, 
     assert result["ready"] is True
     assert result["instance"]["instance_id"] == "maya-ready"
     assert elapsed < PUBLISH_TIMEOUT_SECS
+
+
+@pytest.mark.parametrize("case", ["dirty", "bad_registry", "missing_rule"])
+def test_unknown_or_dirty_gui_state_never_authorizes_a_fresh_process(tmp_path, monkeypatch, case):
+    _install_fake_reuse_rule(monkeypatch, "new_scene")
+    if case == "missing_rule":
+        monkeypatch.setitem(sys.modules, "dcc_mcp_core._runtime.instance_reuse", None)
+    executable = tmp_path / "maya.exe"
+    executable.touch()
+    row = {
+        "dcc_type": "maya",
+        "host_pid": 4055,
+        "port": 18081,
+        "instance_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        "metadata": {"dispatch_status": "ready", "scene_dirty": True},
+    }
+    contents = "{" if case == "bad_registry" else json.dumps([row])
+    (tmp_path / "services.json").write_text(contents, encoding="utf-8")
+    monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", MagicMock(side_effect=AssertionError))
+    monkeypatch.setattr(gui_bootstrap, "_call_tool", MagicMock(side_effect=AssertionError))
+    result = launch_maya_gui(maya_executable=executable, registry_base=tmp_path, replace_scene=True)
+    assert result["reuse_action"] == "blocked"
+    assert not result["ready"]
