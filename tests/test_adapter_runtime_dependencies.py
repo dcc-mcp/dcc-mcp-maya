@@ -36,7 +36,7 @@ HOST_MODULES = {"maya", "mtoa", "pxr", "PySide", "PySide2", "PySide6", "shiboken
 # (unavailable on older CI Pythons and not an assertion of Maya compatibility).
 STDLIB_MODULES = set(
     "__future__ __main__ argparse ast atexit base64 binascii collections concurrent "
-    "contextlib copy ctypes dataclasses datetime difflib email faulthandler functools "
+    "contextlib copy csv ctypes dataclasses datetime difflib email faulthandler functools "
     "glob hashlib importlib inspect io itertools json keyword logging math numbers os pathlib queue re "
     "runpy shutil signal socket stat statistics struct subprocess sys tempfile threading "
     "time traceback types typing urllib uuid weakref webbrowser zipfile zlib".split()
