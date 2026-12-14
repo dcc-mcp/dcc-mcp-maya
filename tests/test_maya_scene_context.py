@@ -11,7 +11,7 @@ from conftest import load_and_call
 SCRIPT = "maya-scene/scripts/get_scene_context.py"
 
 
-def _cmds(selection=None, transforms=None):
+def _cmds(selection=None, transforms=None, head_quirk=False):
     cmds = MagicMock()
     selection = selection or []
     transforms = transforms or ["|pCube1", "|group1|pCube2"]
@@ -25,6 +25,8 @@ def _cmds(selection=None, transforms=None):
             requested = args[0] if args else ""
             return [requested] if requested in {"|pCube1", "|group1|pCube2"} else []
         if kwargs.get("type") == "transform" and kwargs.get("long"):
+            if head_quirk and "head" in kwargs:
+                return []  # Maya 2025 mayapy quirk: head + type + long returns []
             return list(transforms)
         if kwargs.get("type") == "mesh":
             return ["pCubeShape1", "pCubeShape2"]
@@ -192,7 +194,12 @@ def test_field_on_a_single_selected_object_uses_real_maya_flag_shapes():
     assert target["attribute_connections"]["downstream"]["plugs"][0]["connected_plug"] == "|driven1.ty"
     # ``call.kwargs`` is Python 3.8+; use ``call[1]`` for Maya 2022 / py37 CI.
     assert not any("exact" in call[1] for call in cmds.ls.call_args_list)
-    assert all("head" in call[1] for call in cmds.ls.call_args_list)
+    # The outline enumeration must not rely on ``head`` (Maya 2025 mayapy quirk).
+    outline_calls = [
+        call for call in cmds.ls.call_args_list if call[1].get("type") == "transform" and call[1].get("long")
+    ]
+    assert outline_calls
+    assert all("head" not in call[1] for call in outline_calls)
 
 
 def test_string_values_never_enter_context_and_ambiguous_attributes_fail():
@@ -282,3 +289,44 @@ def test_modified_query_success_preserves_false_for_clean_scene():
     assert answer["success"]
     assert answer["context"]["scene"]["modified"] is False
     assert "scene_modified" not in answer["context"]["unavailable"]
+
+
+def test_outline_survives_maya2025_head_kwarg_quirk():
+    """head + type + long returns [] on Maya 2025 mayapy; outline must still enumerate."""
+    transforms = ["|persp", "|top", "|front", "|side", "|pCube1"]
+    cmds = _cmds(selection=["|pCube1"], transforms=transforms, head_quirk=True)
+
+    answer = load_and_call(SCRIPT, cmds, "main", node_name="|pCube1", max_nodes=2)
+
+    assert answer["success"], answer
+    outline = answer["context"]["outline"]
+    assert [node["node"] for node in outline["nodes"]] == ["|persp", "|top"]
+    assert outline["truncated"] is True
+    assert outline["omitted"] == len(transforms) - 2
+    assert "outline_unavailable" not in answer["context"]["unavailable"]
+    # Enumeration is bounded in Python; no head kwarg reaches the outline query.
+    for call in cmds.ls.call_args_list:
+        if call[1].get("type") == "transform" and call[1].get("long"):
+            assert "head" not in call[1]
+
+
+def test_outline_unavailable_when_enumeration_fails():
+    """A failing enumeration is reported as unavailable, never an empty complete scene."""
+    cmds = _cmds(selection=["|pCube1"])
+
+    def _ls(*args, **kwargs):
+        if kwargs.get("type") == "transform" and kwargs.get("long"):
+            raise RuntimeError("query failed")
+        return _cmds_ls(cmds, *args, **kwargs)
+
+    _cmds_ls = cmds.ls.side_effect
+    cmds.ls.side_effect = _ls
+
+    answer = load_and_call(SCRIPT, cmds, "main")
+
+    assert answer["success"], answer
+    outline = answer["context"]["outline"]
+    assert outline["nodes"] == []
+    assert outline["truncated"] is None
+    assert outline["omitted"] is None
+    assert "outline_unavailable" in answer["context"]["unavailable"]

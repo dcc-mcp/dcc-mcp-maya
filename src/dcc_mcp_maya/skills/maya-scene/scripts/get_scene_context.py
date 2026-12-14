@@ -51,9 +51,26 @@ def _selection(cmds: Any, limit: int) -> Dict[str, Any]:
 
 
 def _outline(cmds: Any, limit: int) -> Dict[str, Any]:
-    transforms = _safe_call([], cmds.ls, type="transform", long=True, head=limit + 1) or []
-    nodes = []  # type: List[Dict[str, Any]]
+    # Maya 2025 mayapy can return [] for ls(type=..., long=True, head=N) even
+    # when transforms exist. Enumerate without ``head`` and bound the result in
+    # Python instead; a failed enumeration is reported as unavailable, never as
+    # a confirmed empty scene.
     unavailable = set()  # type: set
+    try:
+        transforms = cmds.ls(type="transform", long=True)
+    except Exception:
+        transforms = None
+    if not isinstance(transforms, (list, tuple)):
+        unavailable.add("outline_unavailable")
+        return {
+            "nodes": [],
+            "omitted": None,
+            "truncated": None,
+            "omitted_is_lower_bound": None,
+            "unavailable": sorted(unavailable),
+        }
+
+    nodes = []  # type: List[Dict[str, Any]]
 
     for long_name in [str(node) for node in transforms[:limit]]:
         parents = _safe_call([], cmds.listRelatives, long_name, parent=True, fullPath=True) or []
