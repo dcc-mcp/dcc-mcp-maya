@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.51](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.50...v0.9.51) (2026-12-14)
+
+
+### Bug Fixes
+
+* make scene outline enumeration resilient to ls head kwarg quirk ([09b85ea](https://github.com/dcc-mcp/dcc-mcp-maya/commit/09b85ea5095290c6a80ddf15b5de9382c7c0fb36))
+* make scene outline enumeration resilient to ls head kwarg quirk ([da58205](https://github.com/dcc-mcp/dcc-mcp-maya/commit/da58205444692952f7fe2f5a6bea3e5c434f46ac))
+
+
+### Documentation
+
+* **maya-rigging:** reconcile rigging standards with shipped contracts ([c993396](https://github.com/dcc-mcp/dcc-mcp-maya/commit/c993396525297e90ac6af44245e4c4fe3cd9ca73))
+
 ## [0.9.50](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.49...v0.9.50) (2026-12-12)
 
 
