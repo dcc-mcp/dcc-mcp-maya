@@ -10,6 +10,18 @@ Maya 等等。本文说明 `dcc-mcp-maya` 在同一台机器跑 N 个 Maya 进�
 [`dcc-mcp-core` 生产部署指南](https://github.com/dcc-mcp/dcc-mcp-core)
 (core #330)。本文只覆盖单机场景。
 
+## 在 Maya 内只读查询当前实例
+
+`dcc_mcp_maya.get_current_instance_id()` 读取本进程**内嵌**模块级 MCP 服务的注册 UUID。
+启动尚未完成、正在停止、生命周期锁被占用或没有有效 ID 时，返回 `None`。
+如果已安装的 Core 不提供 `dcc_mcp_core.factory.snapshot_instance_id`，
+适配器仍可正常导入，该查询返回 `None`。
+
+默认的 sidecar 模式下，插件将内嵌网关端口设为 `0`；即使独立的 sidecar 已注册，此查询仍应返回 `None`。
+查询不会启动服务、等待启动完成，也不会从注册表中寻找 sidecar 或其他 Maya 进程。
+遇到 `None` 应显示未绑定，不能改用第一个或当前焦点所在的 Maya 实例。
+该值不是授权凭据，也不能证明实例就绪；执行工具前仍应验证实例注册与授权。
+
 ## 不变量
 
 1. **每个 Maya 实例必须声明一个独立的 `dcc_pid`**，这样 `diagnostics__*`

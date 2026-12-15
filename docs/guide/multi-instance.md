@@ -11,6 +11,21 @@ For cross-machine HA deployments, see
 [`dcc-mcp-core` production deployment guide](https://github.com/dcc-mcp/dcc-mcp-core)
 (core #330) — this page intentionally covers only the single-workstation case.
 
+## Identify the calling Maya session without starting a server
+
+Inside Maya, `dcc_mcp_maya.get_current_instance_id()` reads the registered UUID
+of the **embedded** module-level server. It returns `None` before startup
+completes, during teardown, when the lifecycle lock is busy, or when there is no
+valid ID. On a Core release without `dcc_mcp_core.factory.snapshot_instance_id`,
+the adapter still imports and this lookup returns `None`.
+
+In default sidecar mode the plug-in sets the embedded gateway port to `0`, so
+expect `None` even when the separate sidecar is registered. The lookup never
+starts a service, waits for startup, or searches the registry for a sidecar or
+another Maya. Treat `None` as unbound; never select the first or currently
+focused Maya. An ID is not authorization or proof of readiness: verify
+registration and the grant before dispatching a tool.
+
 ## Invariants
 
 1. **Every Maya instance must advertise a distinct `dcc_pid`** so the

@@ -64,6 +64,11 @@ from dcc_mcp_maya.context_snapshot import (
 )
 from dcc_mcp_maya.host import MayaCallableDispatcher
 
+try:
+    from dcc_mcp_core.factory import snapshot_instance_id as _snapshot_instance_id
+except ImportError:  # Supported older Core releases do not expose this API.
+    _snapshot_instance_id = None
+
 if TYPE_CHECKING:
     from dcc_mcp_core.server import UiControlRuntimeOptions
 
@@ -1220,7 +1225,9 @@ def start_server(
             _server_instance = server
             return handle
 
-        # The shared factory acquires the same reentrant construction lock.
+        # The factory calls start() even on an existing running owner. Keep
+        # reentrant reads unbound until that invocation has also returned.
+        _server_instance = None
         handle = create_dcc_server(
             instance_holder=_instance_holder,
             lock=_server_lock,
@@ -1245,11 +1252,26 @@ def start_server(
         return handle
 
 
+def get_current_instance_id() -> Optional[str]:
+    """Snapshot this process's running singleton UUID without starting or waiting.
+
+    Returns ``None`` if the installed Core lacks the snapshot API or the local
+    identity is unavailable. This is a routing hint, not proof of a grant.
+    """
+    if _snapshot_instance_id is None:
+        return None
+    # The holder can be populated before start() completes. A callback on
+    # the lifecycle thread can re-enter the RLock, so use the published alias.
+    return _snapshot_instance_id(lambda: _server_instance, lock=_server_lock)
+
+
 def stop_server() -> None:
     """Stop the module-level singleton Maya MCP server."""
     global _server_instance
     with _server_lock:
+        # Withdraw before stop() can call back on this same thread, even if
+        # teardown fails. The holder remains available for a cleanup retry.
+        _server_instance = None
         if _instance_holder[0] is not None:
             _instance_holder[0].stop()
             _instance_holder[0] = None
-    _server_instance = None
