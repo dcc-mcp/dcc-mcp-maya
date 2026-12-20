@@ -60,6 +60,45 @@ This block is generated from the catalog entry in
 Re-run the generator after changing the catalog.
 <!-- dcc-mcp-coverage-pointer:end -->
 
+## Why Use It
+
+| What you get | Why it matters |
+|---|---|
+| **79+ discoverable typed Maya tools** across 29 bundled skill packages | Agents can call validated tools for scene, mesh, material, animation, rigging, Bifrost, dynamics, render, revisioned Asset Sync, pipeline work, and live tool-development diagnostics. |
+| **Progressive loading** | Maya boots with a compact tool surface; agents discover unloaded capabilities and load only what they need. |
+| **Sidecar isolation by default** | HTTP/gateway runtime is out of Maya's UI thread, with a Qt dispatcher bridge back into Maya. |
+| **Multi-instance gateway** | Run several Maya sessions behind one local MCP URL, with optional LAN gateway exposure. |
+| **Operational guardrails** | Readiness probes, project persistence, MCP resources, job persistence, crash cleanup, cancellation, and script-execution lockouts. |
+
+## Showcase
+
+### Canonical 5-Stage Character Rigging (Recorded with StageCut)
+
+[![Part-by-part Maya character rig showcase recorded with StageCut](docs/images/maya-voxy-rig-showcase-thumb.png)](docs/images/maya-voxy-rig-showcase.mp4)
+
+[**▶ Watch Maya Rig Showcase MP4 (1280×720, 30 fps, 24 s)**](docs/images/maya-voxy-rig-showcase.mp4)
+
+- **Pipeline:** Follows `maya-rigging`'s canonical 5-stage production order (*Archetype Classification → Clean Model Gate → Full Skeleton & LRA Orientation → Skinning & Joint-Only Deformation Verification → Skeleton-Driven Control Rig*) with zero `nonLinear` deformers, 6 color-coded Display Layers, and 5 Selection Sets.
+- **Part-by-part verification:** Isolates every controllable subsystem in anatomical order — Global Master, Root/COG, Spine + volume-preserving Squash/Bend, Paws + `FollowBody` space switch, Feet Roll/Bank, Eye Aim + front-of-chain facial blendShapes, secondary accessories/FK cloth, and baked action clips.
+- **Video production:** Recorded, highlighted, privacy-redacted, and rendered at 30 fps with **[StageCut](https://github.com/dcc-mcp/stagecut)** (`edit.chapters` non-overlapping top chapter strip + auto-clamped Channel Box callouts + frosted-glass redaction).
+
+### Houdini → Maya AssetSync v2
+
+![Houdini-authored honeybee model, groom, and animation synchronized into Maya with AssetSync v2 and rendered with Arnold](docs/images/maya-asset-sync-arnold-showcase.gif)
+
+- **Source:** The honeybee model, rig, 96-frame body/wing animation, and groom curves were authored in Houdini. Maya receives the asset through AssetSync v2 `native` mode; `usd_proxy` remains available when USD composition fidelity is more important than native editing.
+- **Editable transfer:** The Maya scene retains **61 native joints**, **946 editable animation curves**, and **31,306 native NURBS groom/vein curves**. Four additional tagged NURBS wing controls bring the scene total to **31,310 curves**; each exposes only keyable rotate XYZ channels and drives a native `orientConstraint` plus additive rotation node, preserving the original 96-frame joint curves instead of baking over them. Arnold curve collectors add editable root-to-tip width profiles without replacing the source curves with mesh tubes. Six project-relative 2K texture files drive sRGB Base Color plus Raw roughness/height through native UVs and editable `standardSurface`/`aiStandardHair` nodes. AssetSync inspection reports bounded texture/material connections and explicit controller/constraint editability evidence without guessing from names or counting groom curves as controls.
+- **Wing-control proof:** With all four controls neutral, sampled joint world-matrix delta from the source animation is **0.0**. A 10-degree left-front control probe moves its joint, membrane, and vein rig together, then returns all three to **0.0** matrix delta when reset. The four control shapes use distinct viewport offsets while their transforms remain neutral at the wing pivots, and they are excluded from Arnold rendering.
+- **Verified Arnold output:** Maya 2026 / Arnold 7.4.3.2 cold renders at **1280×720** on frames 1, 17, 33, 49, 65, and 81 produce six distinct joint-pose hashes. The scene uses ACEScg rendering with the ACES 1.0 SDR-video view, a camera-hidden CC0 [Cloudy Vondelpark HDRI](https://polyhaven.com/a/cloudy_vondelpark), and neutral softboxes. The technical chart changes by at most **1/255** across light variants while all three physical reference spheres respond to the rig. The decoded GIF uses one palette with 24 chart and three reference entries reserved, no dithering, **0/255** temporal chart drift, and at most **1/255** source error.
+
+### ZBrush → Maya round trip
+
+![ZRemeshed Fantasy Dragon imported from ZBrush into Maya with wireframe-on-shaded topology](docs/images/zbrush-maya-fantasy-dragon-showcase.png)
+
+- **Source:** [Artec 3D Fantasy Dragon](https://www.artec3d.com/3d-models/fantasy-dragon), used under CC BY 4.0; the source model is not included in this repository.
+- **Processing:** A typed ZBrush-to-Maya round trip verifies the **2,499,970-vertex / 5,000,000-face** source, imports its ZRemesh into an isolated namespace, and enables wireframe-on-shaded inspection.
+- **Verified output:** Real Maya 2026 evidence contains the **115,336-vertex / 115,364-face** ZRemesh and a saved scene. See the [full workflow and copyable prompt](https://dcc-mcp.github.io/showcase#zbrush-maya-roundtrip).
+
 ## Install and enable with the official CLI
 
 The standard way to install and enable this adapter is the `dccmcp` CLI from
@@ -167,45 +206,6 @@ The Maya plugin starts a Rust `dcc-mcp-server` sidecar by default, so HTTP and g
 [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-6f42c1)](https://modelcontextprotocol.io/)
 [![dcc-mcp-core](https://img.shields.io/badge/dcc--mcp--core-%3E%3D0.22.2%2C%3C0.23.0-blue)](https://github.com/dcc-mcp/dcc-mcp-core)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-
-## Showcase
-
-### Canonical 5-Stage Character Rigging (Recorded with StageCut)
-
-[![Part-by-part Maya character rig showcase recorded with StageCut](docs/images/maya-voxy-rig-showcase-thumb.png)](docs/images/maya-voxy-rig-showcase.mp4)
-
-[**▶ Watch Maya Rig Showcase MP4 (1280×720, 30 fps, 24 s)**](docs/images/maya-voxy-rig-showcase.mp4)
-
-- **Pipeline:** Follows `maya-rigging`'s canonical 5-stage production order (*Archetype Classification → Clean Model Gate → Full Skeleton & LRA Orientation → Skinning & Joint-Only Deformation Verification → Skeleton-Driven Control Rig*) with zero `nonLinear` deformers, 6 color-coded Display Layers, and 5 Selection Sets.
-- **Part-by-part verification:** Isolates every controllable subsystem in anatomical order — Global Master, Root/COG, Spine + volume-preserving Squash/Bend, Paws + `FollowBody` space switch, Feet Roll/Bank, Eye Aim + front-of-chain facial blendShapes, secondary accessories/FK cloth, and baked action clips.
-- **Video production:** Recorded, highlighted, privacy-redacted, and rendered at 30 fps with **[StageCut](https://github.com/dcc-mcp/stagecut)** (`edit.chapters` non-overlapping top chapter strip + auto-clamped Channel Box callouts + frosted-glass redaction).
-
-### Houdini → Maya AssetSync v2
-
-![Houdini-authored honeybee model, groom, and animation synchronized into Maya with AssetSync v2 and rendered with Arnold](docs/images/maya-asset-sync-arnold-showcase.gif)
-
-- **Source:** The honeybee model, rig, 96-frame body/wing animation, and groom curves were authored in Houdini. Maya receives the asset through AssetSync v2 `native` mode; `usd_proxy` remains available when USD composition fidelity is more important than native editing.
-- **Editable transfer:** The Maya scene retains **61 native joints**, **946 editable animation curves**, and **31,306 native NURBS groom/vein curves**. Four additional tagged NURBS wing controls bring the scene total to **31,310 curves**; each exposes only keyable rotate XYZ channels and drives a native `orientConstraint` plus additive rotation node, preserving the original 96-frame joint curves instead of baking over them. Arnold curve collectors add editable root-to-tip width profiles without replacing the source curves with mesh tubes. Six project-relative 2K texture files drive sRGB Base Color plus Raw roughness/height through native UVs and editable `standardSurface`/`aiStandardHair` nodes. AssetSync inspection reports bounded texture/material connections and explicit controller/constraint editability evidence without guessing from names or counting groom curves as controls.
-- **Wing-control proof:** With all four controls neutral, sampled joint world-matrix delta from the source animation is **0.0**. A 10-degree left-front control probe moves its joint, membrane, and vein rig together, then returns all three to **0.0** matrix delta when reset. The four control shapes use distinct viewport offsets while their transforms remain neutral at the wing pivots, and they are excluded from Arnold rendering.
-- **Verified Arnold output:** Maya 2026 / Arnold 7.4.3.2 cold renders at **1280×720** on frames 1, 17, 33, 49, 65, and 81 produce six distinct joint-pose hashes. The scene uses ACEScg rendering with the ACES 1.0 SDR-video view, a camera-hidden CC0 [Cloudy Vondelpark HDRI](https://polyhaven.com/a/cloudy_vondelpark), and neutral softboxes. The technical chart changes by at most **1/255** across light variants while all three physical reference spheres respond to the rig. The decoded GIF uses one palette with 24 chart and three reference entries reserved, no dithering, **0/255** temporal chart drift, and at most **1/255** source error.
-
-### ZBrush → Maya round trip
-
-![ZRemeshed Fantasy Dragon imported from ZBrush into Maya with wireframe-on-shaded topology](docs/images/zbrush-maya-fantasy-dragon-showcase.png)
-
-- **Source:** [Artec 3D Fantasy Dragon](https://www.artec3d.com/3d-models/fantasy-dragon), used under CC BY 4.0; the source model is not included in this repository.
-- **Processing:** A typed ZBrush-to-Maya round trip verifies the **2,499,970-vertex / 5,000,000-face** source, imports its ZRemesh into an isolated namespace, and enables wireframe-on-shaded inspection.
-- **Verified output:** Real Maya 2026 evidence contains the **115,336-vertex / 115,364-face** ZRemesh and a saved scene. See the [full workflow and copyable prompt](https://dcc-mcp.github.io/showcase#zbrush-maya-roundtrip).
-
-## Why Use It
-
-| What you get | Why it matters |
-|---|---|
-| **79+ discoverable typed Maya tools** across 29 bundled skill packages | Agents can call validated tools for scene, mesh, material, animation, rigging, Bifrost, dynamics, render, revisioned Asset Sync, pipeline work, and live tool-development diagnostics. |
-| **Progressive loading** | Maya boots with a compact tool surface; agents discover unloaded capabilities and load only what they need. |
-| **Sidecar isolation by default** | HTTP/gateway runtime is out of Maya's UI thread, with a Qt dispatcher bridge back into Maya. |
-| **Multi-instance gateway** | Run several Maya sessions behind one local MCP URL, with optional LAN gateway exposure. |
-| **Operational guardrails** | Readiness probes, project persistence, MCP resources, job persistence, crash cleanup, cancellation, and script-execution lockouts. |
 
 ## Quick Start
 
