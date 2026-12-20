@@ -1505,6 +1505,16 @@ def test_report_schema_version_falls_back_when_the_document_is_missing(monkeypat
     assert install.report_schema_version() == install.FALLBACK_REPORT_SCHEMA_VERSION
 
 
+@pytest.mark.parametrize("declared", [0, -1])
+def test_report_schema_version_falls_back_for_non_positive_document_versions(monkeypatch, declared):
+    """A schema const must be a positive integer before it can drive reports."""
+    from dcc_mcp_maya import install
+
+    monkeypatch.setattr(install, "_published_schema", lambda: _schema_document(declared))
+
+    assert install.report_schema_version() == install.FALLBACK_REPORT_SCHEMA_VERSION
+
+
 @pytest.mark.parametrize(
     "error",
     [
@@ -1558,7 +1568,9 @@ def test_emitted_report_matches_the_version_core_validates(tmp_path, monkeypatch
     report = json.loads(capsys.readouterr().out)
 
     document = install._published_schema_or_none()
-    if document is not None:
+    if document is None:
+        assert report["schema_version"] == install.FALLBACK_REPORT_SCHEMA_VERSION
+    else:
         declared = document["properties"]["schema_version"]["const"]
         assert report["schema_version"] == declared
 

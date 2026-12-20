@@ -447,7 +447,7 @@ def _published_schema_version(schema):
     if not isinstance(declared, dict):
         return None
     value = declared.get("const")
-    if isinstance(value, bool) or not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         return None
     return value
 
