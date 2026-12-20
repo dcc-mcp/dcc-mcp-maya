@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.9.52](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.51...v0.9.52) (2026-12-20)
+
+
+### Bug Fixes
+
+* **ci:** pin valid dcc-mcp/.github workflow SHA ([9037063](https://github.com/dcc-mcp/dcc-mcp-maya/commit/903706314f4bc77fae549706ce8cd7abd028dbb2))
+* **ci:** use current VX toolchain workflow ([6b5b4d5](https://github.com/dcc-mcp/dcc-mcp-maya/commit/6b5b4d536a2480c5dc06071b3b764887295b317f))
+* **ci:** use vx-org toolchain workflow ([c3ef49d](https://github.com/dcc-mcp/dcc-mcp-maya/commit/c3ef49d2a4cd1b2c09f97707d46709046bc93fa5))
+* **docs:** preserve generated coverage-pointer and quickstart marker blocks ([cf2ae76](https://github.com/dcc-mcp/dcc-mcp-maya/commit/cf2ae7607ef48b4435815db52dc2d1f4412bfab1))
+* reject non-positive published schema versions ([50cc184](https://github.com/dcc-mcp/dcc-mcp-maya/commit/50cc184b5a17e2fae41e114bc25c37df5eed91d0))
+* reject non-positive published schema versions ([6e05101](https://github.com/dcc-mcp/dcc-mcp-maya/commit/6e05101eecee1e4b5c8bd4954f9a839a9ac4d8ff))
+
+
+### Documentation
+
+* **readme:** move Why Use It and Showcase ahead of Install for continuous reading ([f8b1e20](https://github.com/dcc-mcp/dcc-mcp-maya/commit/f8b1e206de8560433cab55bd8bf288fe810bfb9d))
+* **readme:** move Why Use It and Showcase ahead of Install for continuous reading ([3e97e18](https://github.com/dcc-mcp/dcc-mcp-maya/commit/3e97e182a082969eb453137ec9c930b1d48c96f1))
+
 ## [0.9.51](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.50...v0.9.51) (2026-12-14)
 
 
