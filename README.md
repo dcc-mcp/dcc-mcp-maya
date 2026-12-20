@@ -12,7 +12,6 @@
 Use `dcc-mcp-maya` to inspect a scene, set up a rig or key an animation through the Model Context Protocol (MCP). The default sidecar handles MCP requests while Maya runs scene operations on its main thread.
 
 <!-- dcc-mcp-agent-quickstart:start -->
-
 ## Use Maya with AI agents
 
 Install the official DCC Buddy Agent Skill. Codex users can use the native plugin
@@ -43,17 +42,6 @@ The list must include `dcc_type=maya`. If it does not, follow the
 
 <!-- dcc-mcp-coverage-pointer:start -->
 <!-- Generated from dcc-mcp-catalog.yml by scripts/generate_adapter_pointer.py in dcc-mcp/dcc-mcp-core. Do not edit by hand. -->
-
-## Why Use It
-
-| What you get | Why it matters |
-|---|---|
-| **79+ discoverable typed Maya tools** across 29 bundled skill packages | Agents can call validated tools for scene, mesh, material, animation, rigging, Bifrost, dynamics, render, revisioned Asset Sync, pipeline work, and live tool-development diagnostics. |
-| **Progressive loading** | Maya boots with a compact tool surface; agents discover unloaded capabilities and load only what they need. |
-| **Sidecar isolation by default** | HTTP/gateway runtime is out of Maya's UI thread, with a Qt dispatcher bridge back into Maya. |
-| **Multi-instance gateway** | Run several Maya sessions behind one local MCP URL, with optional LAN gateway exposure. |
-| **Operational guardrails** | Readiness probes, project persistence, MCP resources, job persistence, crash cleanup, cancellation, and script-execution lockouts. |
-
 ## Part of the DCC Buddy host matrix
 
 **dcc-mcp-maya** — Core Maya adapter for DCC Buddy — gateway-managed instance,
@@ -71,6 +59,16 @@ This block is generated from the catalog entry in
 [`dcc-mcp-catalog.yml`](https://github.com/dcc-mcp/dcc-mcp-core/blob/main/dcc-mcp-catalog.yml).
 Re-run the generator after changing the catalog.
 <!-- dcc-mcp-coverage-pointer:end -->
+
+## Why Use It
+
+| What you get | Why it matters |
+|---|---|
+| **79+ discoverable typed Maya tools** across 29 bundled skill packages | Agents can call validated tools for scene, mesh, material, animation, rigging, Bifrost, dynamics, render, revisioned Asset Sync, pipeline work, and live tool-development diagnostics. |
+| **Progressive loading** | Maya boots with a compact tool surface; agents discover unloaded capabilities and load only what they need. |
+| **Sidecar isolation by default** | HTTP/gateway runtime is out of Maya's UI thread, with a Qt dispatcher bridge back into Maya. |
+| **Multi-instance gateway** | Run several Maya sessions behind one local MCP URL, with optional LAN gateway exposure. |
+| **Operational guardrails** | Readiness probes, project persistence, MCP resources, job persistence, crash cleanup, cancellation, and script-execution lockouts. |
 
 ## Showcase
 
