@@ -44,7 +44,21 @@ def _make_server():
 
     server._config = McpHttpConfig()
     # Mock the skill client (used by DccServerBase methods)
-    server._skill_client = MagicMock()
+    client = MagicMock()
+
+    # core 0.22.6+ DccServerBase.search_skills delegates to
+    # ``_skill_client.search_skills_with_status(...)`` returning
+    # ``(results, ok)`` instead of calling ``search_skills(...)``.
+    # Forward the status-aware mock to ``client.search_skills`` so tests
+    # verify the same contract across core 0.22.2-0.22.6+.
+    def _search_skills_with_status(*args, **kwargs):
+        try:
+            return list(client.search_skills(*args, **kwargs)), True
+        except Exception:
+            return [], False
+
+    client.search_skills_with_status.side_effect = _search_skills_with_status
+    server._skill_client = client
     # core 0.17.38+ DccServerBase.search_skills dispatches a
     # ``before_search`` / ``after_search`` lifecycle event before
     # delegating to the skill client. The bare ``object.__new__`` server
