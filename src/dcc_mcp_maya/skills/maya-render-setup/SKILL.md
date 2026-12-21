@@ -14,6 +14,11 @@ allowed-tools: Bash Read
 metadata:
   dcc-mcp:
     dcc: maya
+    recall-context:
+      app_type: maya
+      domain: rendering
+      workflow_stage: pipeline
+      task_category: mutate
     layer: domain
     stage: pipeline
     version: 1.0.0

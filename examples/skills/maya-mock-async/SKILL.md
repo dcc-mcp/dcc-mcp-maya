@@ -6,6 +6,11 @@ compatibility: "Python>=3.7"
 metadata:
   dcc-mcp:
     dcc: maya
+    recall-context:
+      app_type: maya
+      domain: diagnostics
+      workflow_stage: authoring
+      task_category: automate
     version: "1.0.0"
     tags: ["testing", "async", "mock"]
     tools: tools.yaml

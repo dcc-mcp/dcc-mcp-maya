@@ -9,6 +9,11 @@ allowed-tools: Bash Read
 metadata:
   dcc-mcp:
     dcc: maya
+    recall-context:
+      app_type: maya
+      domain: workflow
+      workflow_stage: bootstrap
+      task_category: automate
     layer: operator
     stage: bootstrap
     version: 1.0.0

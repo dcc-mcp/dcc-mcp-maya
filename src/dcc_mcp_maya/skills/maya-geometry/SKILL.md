@@ -12,6 +12,11 @@ allowed-tools: Bash Read
 metadata:
   dcc-mcp:
     dcc: maya
+    recall-context:
+      app_type: maya
+      domain: interchange
+      workflow_stage: interchange
+      task_category: export
     layer: domain
     stage: interchange
     version: 2.0.0
