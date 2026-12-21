@@ -42,7 +42,21 @@ def _make_server(with_dispatcher=False):
     mock_inner.registry.list_actions_enabled.return_value = []
     mock_inner.registry.get_action.return_value = None
     server._server = mock_inner
-    server._skill_client = MagicMock()
+    client = MagicMock()
+
+    # core 0.22.6+ DccServerBase.load_skill delegates to
+    # ``_skill_client.load_skill_with_status(...)`` returning
+    # ``(loaded, ok)`` instead of calling ``load_skill(...)``.
+    # Forward the status-aware mock to ``client.load_skill`` so tests
+    # verify the same contract across core 0.22.2-0.22.6+.
+    def _load_skill_with_status(name):
+        try:
+            return bool(client.load_skill(name)), True
+        except Exception:
+            return False, False
+
+    client.load_skill_with_status.side_effect = _load_skill_with_status
+    server._skill_client = client
 
     if with_dispatcher:
         dispatcher = MagicMock()
