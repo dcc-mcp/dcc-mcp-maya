@@ -5,6 +5,11 @@ license: MIT
 metadata:
   dcc-mcp:
     dcc: maya
+    recall-context:
+      app_type: maya
+      domain: interchange
+      workflow_stage: interchange
+      task_category: import
     layer: domain
     stage: interchange
     version: 1.0.0

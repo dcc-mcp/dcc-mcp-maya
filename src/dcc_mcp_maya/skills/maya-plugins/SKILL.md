@@ -12,6 +12,11 @@ allowed-tools: Bash Read
 metadata:
   dcc-mcp:
     dcc: maya
+    recall-context:
+      app_type: maya
+      domain: diagnostics
+      workflow_stage: bootstrap
+      task_category: diagnose
     layer: domain
     stage: bootstrap
     version: 1.0.0

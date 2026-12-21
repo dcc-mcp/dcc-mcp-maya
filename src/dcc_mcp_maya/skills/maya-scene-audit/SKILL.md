@@ -12,6 +12,11 @@ allowed-tools: Bash Read
 metadata:
   dcc-mcp:
     dcc: maya
+    recall-context:
+      app_type: maya
+      domain: verification
+      workflow_stage: validation
+      task_category: verify
     layer: domain
     stage: validation
     version: "1.0.0"

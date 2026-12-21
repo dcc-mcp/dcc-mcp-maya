@@ -12,6 +12,11 @@ allowed-tools: Bash Read
 metadata:
   dcc-mcp:
     dcc: maya
+    recall-context:
+      app_type: maya
+      domain: simulation
+      workflow_stage: authoring
+      task_category: mutate
     layer: domain
     stage: authoring
     version: 1.0.0
