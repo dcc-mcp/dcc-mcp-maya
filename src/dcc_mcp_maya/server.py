@@ -1252,11 +1252,13 @@ def start_server(
         return handle
 
 
-def get_current_instance_id() -> Optional[str]:
-    """Snapshot this process's running singleton UUID without starting or waiting.
+def get_current_embedded_instance_id() -> Optional[str]:
+    """Snapshot this process's running embedded singleton UUID without starting or waiting.
 
-    Returns ``None`` if the installed Core lacks the snapshot API or the local
-    identity is unavailable. This is a routing hint, not proof of a grant.
+    Use ``dcc_mcp_maya.get_current_instance_id()`` for the confirmed sidecar
+    registration in default plug-in mode. Returns ``None`` if the installed
+    Core lacks the snapshot API or the embedded identity is unavailable.
+    This is a routing hint, not proof of a grant.
     """
     if _snapshot_instance_id is None:
         return None
