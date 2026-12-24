@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.9.53](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.52...v0.9.53) (2026-12-24)
+
+
+### Features
+
+* declare RecallContext metadata for all shipped skills ([5bda05a](https://github.com/dcc-mcp/dcc-mcp-maya/commit/5bda05aa761c3c81195152db5b01313ccd81891a))
+* declare RecallContext metadata for all shipped skills ([af0ef27](https://github.com/dcc-mcp/dcc-mcp-maya/commit/af0ef2719a9a8a173ee714c628cf117a9fb5cdba))
+* expose non-blocking current Maya instance identity ([43b1f33](https://github.com/dcc-mcp/dcc-mcp-maya/commit/43b1f33b0815f4f0a2ec2304fe60872218e66a61))
+* expose read-only embedded Maya MCP instance identity ([dac20bc](https://github.com/dcc-mcp/dcc-mcp-maya/commit/dac20bcd478bb9326230f235ddce446b36be8de7))
+
+
+### Bug Fixes
+
+* rename embedded instance lookup to avoid sidecar export collision ([01ceb72](https://github.com/dcc-mcp/dcc-mcp-maya/commit/01ceb72afbb9254f5def042dbf59698775ed9e48))
+
+
+### Code Refactoring
+
+* read published Maya instance identity through Core ([af382f2](https://github.com/dcc-mcp/dcc-mcp-maya/commit/af382f20a3016f7a582dd44622f004445140d5fa))
+
 ## [0.9.52](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.51...v0.9.52) (2026-12-20)
 
 
