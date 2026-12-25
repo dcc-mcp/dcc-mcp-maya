@@ -190,8 +190,11 @@ jobs:
             runs-on: windows-latest
           - platform: linux
             runs-on: ubuntu-latest
+          # packaging/assemble_mod.py cross-targets macOS wheels via PyPI JSON API
+          # and pure-Python zipfile extraction, so running on ubuntu-latest avoids
+          # macOS hosted runner queue cancellations during releases.
           - platform: macos
-            runs-on: macos-latest
+            runs-on: ubuntu-latest
     runs-on: ${{ matrix.runs-on }}
     steps:
       # Same backfill rule as the build job: the .mod ZIPs must be assembled
