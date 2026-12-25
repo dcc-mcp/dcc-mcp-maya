@@ -190,11 +190,10 @@ jobs:
             runs-on: windows-latest
           - platform: linux
             runs-on: ubuntu-latest
-          # packaging/assemble_mod.py cross-targets macOS wheels via PyPI JSON API
-          # and pure-Python zipfile extraction, so running on ubuntu-latest avoids
-          # macOS hosted runner queue cancellations during releases.
+          # Sealed module verification imports the native macOS dcc_mcp_core._core
+          # extension, so the macOS release leg runs on pinned macos-15.
           - platform: macos
-            runs-on: ubuntu-latest
+            runs-on: macos-15
     runs-on: ${{ matrix.runs-on }}
     steps:
       # Same backfill rule as the build job: the .mod ZIPs must be assembled
