@@ -806,3 +806,220 @@ def test_export_usd_normalizes_backslashes_before_canonicalizing(tmp_path):
     resolved = mod._resolve_real_path(mixed)
     assert not mod._is_under_root(resolved, mod._resolve_real_path(str(allowed)))
     assert mod._is_under_root(resolved, mod._resolve_real_path(str(outside)))
+
+
+def _load_export_usd_module(name: str = "export_usd_unit_mod", script_path: str = ""):
+    import importlib.util
+
+    if not script_path:
+        script_path = str(
+            Path(__file__).parents[1]
+            / "src"
+            / "dcc_mcp_maya"
+            / "skills"
+            / "maya-geometry"
+            / "scripts"
+            / "export_usd.py"
+        )
+    spec = importlib.util.spec_from_file_location(name, script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_export_usd_posix_supports_dir_fd_uses_rename_not_replace(monkeypatch):
+    import os as real_os
+
+    script_path = str(
+        Path(__file__).parents[1] / "src" / "dcc_mcp_maya" / "skills" / "maya-geometry" / "scripts" / "export_usd.py"
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(real_os, "name", "posix")
+        # Mirror CPython's os.supports_dir_fd: contains os.rename, omits os.replace.
+        mp.setattr(
+            real_os,
+            "supports_dir_fd",
+            {real_os.open, real_os.link, real_os.rename, real_os.unlink, real_os.rmdir},
+        )
+        mod = _load_export_usd_module("export_usd_posix_dir_fd", script_path=script_path)
+    assert mod._SUPPORTS_DIR_FD is True
+
+
+def test_export_usd_rejects_non_finite_and_unadvanceable_frame_stride(tmp_path):
+    out_path = tmp_path / "stride.usda"
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
+    cmds.upAxis.return_value = "y"
+    cmds.currentUnit.return_value = "cm"
+    cmds.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"#usda 1.0\n")
+
+    for bad_kwargs in (
+        {"start_frame": float("nan"), "end_frame": 2},
+        {"start_frame": 1, "end_frame": float("inf")},
+        {"start_frame": True, "end_frame": 2},
+        {"start_frame": 1, "end_frame": 2, "frame_stride": float("nan")},
+        {"start_frame": 1, "end_frame": 2, "frame_stride": float("inf")},
+        {"start_frame": 1, "end_frame": 2, "frame_stride": True},
+        {"start_frame": 1, "end_frame": 2, "frame_stride": 1e-20},
+        {"start_frame": 0, "end_frame": 100, "frame_stride": 1e-20},
+        {"start_frame": 1, "end_frame": 10000, "frame_stride": 0.001},
+    ):
+        res = load_and_call(
+            "maya-geometry/scripts/export_usd.py",
+            cmds,
+            "main",
+            file_path=str(out_path),
+            **bad_kwargs,
+        )
+        assert res["success"] is False, bad_kwargs
+    cmds.mayaUSDExport.assert_not_called()
+
+    # Valid fractional stride still succeeds.
+    ok_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+        start_frame=1,
+        end_frame=2,
+        frame_stride=0.25,
+    )
+    assert ok_res["success"] is True, ok_res
+    assert ok_res["context"]["applied_options"]["frameStride"] == 0.25
+
+
+def test_export_usd_propagates_cancelled_error_before_commit(tmp_path, monkeypatch):
+    import sys
+
+    from dcc_mcp_core.cancellation import CancelledError
+
+    out_path = tmp_path / "cancel.usda"
+    out_path.write_bytes(b"keep-me")
+    cancelled = {"flag": False}
+
+    def _raise_if_cancelled():
+        if cancelled["flag"]:
+            raise CancelledError("job cancelled mid-export")
+
+    fake_pkg = MagicMock()
+    fake_pkg.check_maya_cancelled = _raise_if_cancelled
+    monkeypatch.setitem(sys.modules, "dcc_mcp_maya", fake_pkg)
+
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
+    cmds.upAxis.return_value = "y"
+    cmds.currentUnit.return_value = "cm"
+
+    def _write_then_cancel(**kwargs):
+        Path(kwargs["file"]).write_bytes(b"#usda 1.0\nnew")
+        cancelled["flag"] = True
+
+    cmds.mayaUSDExport.side_effect = _write_then_cancel
+
+    fake_maya = MagicMock()
+    fake_maya.cmds = cmds
+    monkeypatch.setitem(sys.modules, "maya", fake_maya)
+    monkeypatch.setitem(sys.modules, "maya.cmds", cmds)
+    mod = _load_export_usd_module("export_usd_cancel_mod")
+
+    with pytest.raises(CancelledError, match="cancelled mid-export"):
+        mod.export_usd(file_path=str(out_path), overwrite=True)
+    assert out_path.read_bytes() == b"keep-me"
+    assert [p for p in tmp_path.iterdir() if p != out_path] == []
+
+
+def test_export_usd_requests_absolute_textures_when_supported(tmp_path):
+    out_path = tmp_path / "tex.usda"
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
+    cmds.upAxis.return_value = "y"
+    cmds.currentUnit.return_value = "cm"
+    cmds.help.return_value = "Flags:\n  -rtx -exportRelativeTextures String\n"
+    cmds.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"#usda 1.0\n")
+
+    res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+    )
+    assert res["success"] is True, res
+    assert cmds.mayaUSDExport.call_args[1]["exportRelativeTextures"] == "absolute"
+    assert res["context"]["applied_options"]["exportRelativeTextures"] == "absolute"
+
+
+def test_export_usd_prefers_stage_metrics_over_maya_ui_units(tmp_path, monkeypatch):
+    import sys
+
+    out_path = tmp_path / "units.usda"
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [True, "0.13.0"]
+    cmds.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
+    cmds.upAxis.return_value = "z"
+    cmds.currentUnit.return_value = "m"
+    cmds.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"#usda 1.0\n")
+
+    fake_usd = MagicMock()
+    fake_usd.Stage.Open.return_value = object()
+    fake_geom = MagicMock()
+    fake_geom.GetStageMetersPerUnit.return_value = 0.01
+    fake_geom.GetStageUpAxis.return_value = "Y"
+    fake_pxr = MagicMock()
+    fake_pxr.Usd = fake_usd
+    fake_pxr.UsdGeom = fake_geom
+    monkeypatch.setitem(sys.modules, "pxr", fake_pxr)
+    monkeypatch.setitem(sys.modules, "pxr.Usd", fake_usd)
+    monkeypatch.setitem(sys.modules, "pxr.UsdGeom", fake_geom)
+
+    res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+    )
+    assert res["success"] is True, res
+    desc = res["context"]["asset_descriptor"]
+    assert desc["unit_hint"] == "centimeter"
+    assert desc["meters_per_unit"] == 0.01
+    assert desc["up_axis"] == "y"
+
+
+def test_export_usd_normalizes_component_selection_and_short_staging_name(tmp_path):
+    out_path = tmp_path / "comp.usda"
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds.ls.return_value = ["|pCube1.f[0]", "|pCube1.f[1]", "|pSphere1.vtx[2]"]
+    cmds.upAxis.return_value = "y"
+    cmds.currentUnit.return_value = "cm"
+
+    seen_temp_names = []
+
+    def _capture(**kwargs):
+        p = Path(kwargs["file"])
+        seen_temp_names.append(p.name)
+        p.write_bytes(b"#usda 1.0\n")
+
+    cmds.mayaUSDExport.side_effect = _capture
+
+    res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+        export_scope="selection",
+    )
+    assert res["success"] is True, res
+    assert res["context"]["exported_roots"] == ["|pCube1", "|pSphere1"]
+    assert res["context"]["exported_root_count"] == 2
+    cmds.select.assert_not_called()
+    assert len(seen_temp_names) == 1
+    assert len(seen_temp_names[0]) < 80
+    assert seen_temp_names[0].endswith(".usda")
+
+    mod = _load_export_usd_module("export_usd_shortname_mod")
+    short_name = mod._temp_export_name("a" * 240 + ".usda", ".usda")
+    assert len(short_name) < 80
+    assert short_name.endswith(".usda")

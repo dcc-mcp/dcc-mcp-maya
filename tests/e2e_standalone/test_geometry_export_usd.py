@@ -110,3 +110,54 @@ def test_export_usd_roundtrip_readback(tmp_path, monkeypatch, ext):
     assert len(imported_meshes) == 1
     assert cmds.polyEvaluate(imported_meshes[0], face=True) == 6
     assert cmds.polyEvaluate(imported_meshes[0], vertex=True) == 8
+
+
+def test_export_usd_preserves_texture_target_after_publish(tmp_path, monkeypatch):
+    _ensure_maya_usd()
+    from pxr import Sdf, Usd
+
+    proj = tmp_path / "proj"
+    srcimg = proj / "sourceimages"
+    exports = proj / "exports"
+    srcimg.mkdir(parents=True)
+    exports.mkdir(parents=True)
+    tex_path = srcimg / "albedo.png"
+    tex_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+
+    monkeypatch.setenv("DCC_MCP_MAYA_EXPORT_ROOTS", str(proj))
+    cmds.workspace(str(proj), openWorkspace=True)
+    _new_scene()
+    cmds.currentUnit(linear="m")
+    cube = cmds.polyCube(name="texCube")[0]
+    shader = cmds.shadingNode("standardSurface", asShader=True, name="texMat")
+    sg = cmds.sets(renderable=True, noSurfaceShader=True, empty=True, name="texMatSG")
+    cmds.connectAttr(shader + ".outColor", sg + ".surfaceShader", force=True)
+    file_node = cmds.shadingNode("file", asTexture=True, name="albedoFile")
+    cmds.setAttr(file_node + ".fileTextureName", str(tex_path).replace("\\", "/"), type="string")
+    cmds.connectAttr(file_node + ".outColor", shader + ".baseColor", force=True)
+    cmds.sets(cube, edit=True, forceElement=sg)
+
+    out_path = exports / "asset.usda"
+    export_mod = _load_geometry_script("export_usd")
+    result = export_mod.export_usd(file_path=str(out_path), objects=[cube], export_materials=True)
+    assert result["success"] is True, result
+
+    stage = Usd.Stage.Open(str(out_path))
+    assert stage is not None
+    # Descriptor units match authored USD metadata (not drifted Maya UI unit).
+    from pxr import UsdGeom
+
+    desc = result["context"]["asset_descriptor"]
+    assert abs(desc["meters_per_unit"] - float(UsdGeom.GetStageMetersPerUnit(stage))) < 1e-6
+
+    asset_targets = []
+    for prim in stage.Traverse():
+        for attr in prim.GetAttributes():
+            val = attr.Get()
+            if isinstance(val, Sdf.AssetPath) and val.path:
+                asset_targets.append(val)
+    assert asset_targets, "Expected at least one texture Sdf.AssetPath in exported USD"
+    for target in asset_targets:
+        resolved = Path(target.resolvedPath) if target.resolvedPath else (out_path.parent / target.path).resolve()
+        assert resolved.is_file(), (target.path, target.resolvedPath)
+        assert resolved.resolve() == tex_path.resolve()

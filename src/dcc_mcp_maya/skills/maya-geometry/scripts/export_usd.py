@@ -34,6 +34,7 @@ from __future__ import annotations
 
 # Import built-in modules
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -42,6 +43,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 # Import third-party modules
+from dcc_mcp_core.cancellation import CancelledError
 from dcc_mcp_core.skill import skill_entry, skill_error, skill_exception, skill_success
 
 ENV_EXPORT_ROOTS = "DCC_MCP_MAYA_EXPORT_ROOTS"
@@ -51,13 +53,17 @@ _VALID_USD_FORMATS = ("usda", "usdc")
 _VALID_EXPORT_SCOPES = ("all", "selection")
 _DEFAULT_CAMERAS = ("persp", "top", "front", "side")
 _MAX_REPORTED_ROOTS = 100
+_MAX_FRAME_SAMPLES = 1000000
 _HASH_CHUNK_BYTES = 65536
+# CPython's os.supports_dir_fd registers os.rename rather than os.replace on
+# POSIX, even though os.replace shares the rename dir_fd implementation.
 _SUPPORTS_DIR_FD = (
     os.name != "nt"
     and os.open in os.supports_dir_fd
     and os.link in os.supports_dir_fd
-    and os.replace in os.supports_dir_fd
+    and os.rename in os.supports_dir_fd
     and os.unlink in os.supports_dir_fd
+    and os.rmdir in os.supports_dir_fd
 )
 
 _USD_MIME_BY_EXTENSION = {
@@ -280,7 +286,104 @@ def _remove_staging(
             pass
 
 
-def _resolve_unit_and_axis(cmds: Any) -> Tuple[str, float, str]:
+_METERS_PER_UNIT_HINT = {
+    0.001: "millimeter",
+    0.01: "centimeter",
+    1.0: "meter",
+    1000.0: "kilometer",
+    0.0254: "inch",
+    0.3048: "foot",
+    0.9144: "yard",
+    1609.344: "mile",
+}
+
+
+def _parse_finite_float(value: Any, name: str) -> float:
+    """Parse a finite float parameter, rejecting booleans, NaN, and Inf."""
+    if isinstance(value, bool):
+        raise ValueError("Parameter '{}' must be a finite number, got bool {!r}".format(name, value))
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("Parameter '{}' must be a finite number, got {!r}".format(name, value))
+    if not math.isfinite(parsed):
+        raise ValueError("Parameter '{}' must be finite, got {!r}".format(name, value))
+    return parsed
+
+
+def _hint_for_meters_per_unit(meters_per_unit: float) -> str:
+    for known, hint in _METERS_PER_UNIT_HINT.items():
+        if math.isclose(meters_per_unit, known, rel_tol=1e-6, abs_tol=1e-9):
+            return hint
+    return "unitless"
+
+
+def _read_usd_stage_metrics(usd_path: str) -> Optional[Tuple[str, float, str]]:
+    """Read authored ``metersPerUnit`` and ``upAxis`` from a staged USD file."""
+    try:
+        from pxr import Usd, UsdGeom  # noqa: PLC0415
+
+        stage = Usd.Stage.Open(usd_path, load=Usd.Stage.LoadNone)
+        if stage is None:
+            return None
+        meters_per_unit = float(UsdGeom.GetStageMetersPerUnit(stage))
+        if not math.isfinite(meters_per_unit) or meters_per_unit <= 0:
+            return None
+        raw_axis = str(UsdGeom.GetStageUpAxis(stage) or "Y").lower()
+        up_axis = raw_axis if raw_axis in ("y", "z") else "y"
+        return _hint_for_meters_per_unit(meters_per_unit), meters_per_unit, up_axis
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _rebase_relative_asset_paths(staged_path: str, final_dir: str) -> None:
+    """Rebase relative ``Sdf.AssetPath`` defaults from staging dir to final dir."""
+    if not final_dir:
+        return
+    try:
+        from pxr import Sdf  # noqa: PLC0415
+
+        layer = Sdf.Layer.FindOrOpen(staged_path)
+        if layer is None:
+            return
+        staging_dir = os.path.dirname(staged_path)
+        changed = [False]
+
+        def _visit(path: Any) -> None:
+            if not path.IsPropertyPath():
+                return
+            prop = layer.GetPropertyAtPath(path)
+            if prop is None:
+                return
+            default = prop.default
+            if not isinstance(default, Sdf.AssetPath):
+                return
+            raw_asset = default.path
+            if not raw_asset or "://" in raw_asset or os.path.isabs(raw_asset):
+                return
+            joined = os.path.normpath(os.path.join(staging_dir, raw_asset))
+            try:
+                rebased = os.path.relpath(joined, final_dir).replace("\\", "/")
+            except ValueError:
+                rebased = joined.replace("\\", "/")
+            if rebased != raw_asset:
+                prop.default = Sdf.AssetPath(rebased)
+                changed[0] = True
+
+        layer.Traverse(Sdf.Path.absoluteRootPath, _visit)
+        if changed[0]:
+            layer.Save()
+    except Exception:  # noqa: BLE001
+        return
+
+
+def _resolve_unit_and_axis(cmds: Any, staged_path: Optional[str] = None) -> Tuple[str, float, str]:
+    """Return ``(unit_hint, meters_per_unit, up_axis)`` preferring staged USD metadata."""
+    if staged_path:
+        stage_metrics = _read_usd_stage_metrics(staged_path)
+        if stage_metrics is not None:
+            return stage_metrics
+
     up_axis = "y"
     try:
         raw_axis = str(cmds.upAxis(query=True, axis=True) or "y").lower()
@@ -343,6 +446,19 @@ def _build_validated_descriptor(
     )
     descriptor.validate()
     return descriptor.to_dict()
+
+
+def _normalize_selected_roots(selected: List[str]) -> List[str]:
+    """Normalize component selections (e.g. ``|pCube1.f[0]``) to unique DAG nodes."""
+    normalized: List[str] = []
+    seen = set()
+    for item in selected:
+        dag_path = str(item).split(".", 1)[0].strip()
+        if not dag_path or dag_path in seen:
+            continue
+        seen.add(dag_path)
+        normalized.append(dag_path)
+    return normalized or list(selected)
 
 
 def _resolve_export_targets(
@@ -426,7 +542,7 @@ def _resolve_export_targets(
                     ],
                 ),
             )
-        return "selection", selected, None
+        return "selection", _normalize_selected_roots(selected), None
 
     # export_scope == "all"
     assemblies = list(cmds.ls(assemblies=True, long=True) or [])
@@ -445,9 +561,8 @@ def _resolve_export_targets(
     return "all", user_roots or assemblies, None
 
 
-def _temp_export_name(target_real: str, ext: str) -> str:
-    stem = os.path.splitext(os.path.basename(target_real))[0] or "export"
-    return ".{}.{}.{}.tmp{}".format(stem, os.getpid(), uuid.uuid4().hex[:8], ext)
+def _temp_export_name(_target_real: str, ext: str) -> str:
+    return ".export.{}.tmp{}".format(uuid.uuid4().hex, ext)
 
 
 def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
@@ -590,25 +705,51 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
                 "start_frame and end_frame must be provided together",
                 file_path=display_path,
             )
-        if start_frame is not None and end_frame is not None and float(end_frame) < float(start_frame):
-            return skill_error(
-                "Invalid frame range",
-                "end_frame ({}) must be >= start_frame ({})".format(end_frame, start_frame),
-                file_path=display_path,
-            )
+        start_f: Optional[float] = None
+        end_f: Optional[float] = None
+        stride_f: Optional[float] = None
+        if start_frame is not None and end_frame is not None:
+            start_f = _parse_finite_float(start_frame, "start_frame")
+            end_f = _parse_finite_float(end_frame, "end_frame")
+            if end_f < start_f:
+                return skill_error(
+                    "Invalid frame range",
+                    "end_frame ({}) must be >= start_frame ({})".format(end_frame, start_frame),
+                    file_path=display_path,
+                )
         if frame_stride is not None:
-            if start_frame is None or end_frame is None:
+            if start_f is None or end_f is None:
                 return skill_error(
                     "frame_stride requires a frame range",
                     "frame_stride cannot be used without both start_frame and end_frame",
                     file_path=display_path,
                 )
-            if float(frame_stride) <= 0:
+            stride_f = _parse_finite_float(frame_stride, "frame_stride")
+            if stride_f <= 0:
                 return skill_error(
                     "Invalid frame_stride",
                     "frame_stride must be > 0, got {!r}".format(frame_stride),
                     file_path=display_path,
                 )
+            if end_f > start_f:
+                span = end_f - start_f
+                max_abs = max(abs(start_f), abs(end_f))
+                if not math.isfinite(span) or max_abs + stride_f <= max_abs:
+                    return skill_error(
+                        "Invalid frame_stride",
+                        "frame_stride ({!r}) is too small to advance floating-point time across [{}, {}]".format(
+                            frame_stride, start_frame, end_frame
+                        ),
+                        file_path=display_path,
+                    )
+                if span / stride_f > _MAX_FRAME_SAMPLES:
+                    return skill_error(
+                        "Invalid frame_stride",
+                        "frame_stride ({!r}) exceeds the maximum sample count ({}) for range [{}, {}]".format(
+                            frame_stride, _MAX_FRAME_SAMPLES, start_frame, end_frame
+                        ),
+                        file_path=display_path,
+                    )
 
         export_uvs_flag = _coerce_bool(export_uvs, "export_uvs")
         export_materials_flag = _coerce_bool(export_materials, "export_materials")
@@ -742,10 +883,16 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
         else:
             export_kwargs["shadingMode"] = "none"
 
-        if start_frame is not None and end_frame is not None:
-            export_kwargs["frameRange"] = (float(start_frame), float(end_frame))
-            if frame_stride is not None:
-                export_kwargs["frameStride"] = float(frame_stride)
+        supports_relative_textures = _command_supports_flag(cmds, "mayaUSDExport", "exportRelativeTextures")
+        if supports_relative_textures:
+            # Stage dir sits one level deeper than the destination; force absolute
+            # texture paths so publishing does not shift relative '../' targets.
+            export_kwargs["exportRelativeTextures"] = "absolute"
+
+        if start_f is not None and end_f is not None:
+            export_kwargs["frameRange"] = (start_f, end_f)
+            if stride_f is not None:
+                export_kwargs["frameStride"] = stride_f
 
         if default_prim is not None and str(default_prim).strip():
             export_kwargs["defaultPrim"] = str(default_prim).strip()
@@ -754,6 +901,9 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
         applied_options["file"] = display_path
 
         cmds.mayaUSDExport(**export_kwargs)
+
+        if not supports_relative_textures and ext != ".usdz" and parent_dir and os.path.isfile(temp_path):
+            _rebase_relative_asset_paths(temp_path, parent_dir)
 
         try:
             size_bytes, sha256 = _read_staged_metadata(temp_path, temp_name, temp_dir_fd)
@@ -781,7 +931,7 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
 
         # Prepare and validate descriptor from staged bytes BEFORE committing so
         # any hashing or validation error preserves an existing destination.
-        unit_hint, meters_per_unit, up_axis = _resolve_unit_and_axis(cmds)
+        unit_hint, meters_per_unit, up_axis = _resolve_unit_and_axis(cmds, temp_path)
         descriptor = _build_validated_descriptor(
             file_path=display_path,
             ext=ext,
@@ -792,6 +942,9 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
             sha256=sha256,
             export_scope=str(effective_scope),
         )
+
+        # Re-check cooperative cancellation immediately before mutating the destination.
+        _check_cancelled()
 
         # Commit atomically: use no-clobber hardlink when overwrite=False so a
         # competing writer creating the destination mid-export is never clobbered.
@@ -851,6 +1004,10 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
             "maya.cmds could not be imported",
             possible_solutions=["Run inside Maya or mayapy with mayaUsdPlugin available"],
         )
+    except CancelledError:
+        # Cooperative cancellation — propagate so the dispatcher marks the job
+        # cancelled rather than reporting it as a generic skill exception.
+        raise
     except ValueError as exc:
         return skill_error(
             "Invalid USD export parameter",
