@@ -111,3 +111,5 @@ For **N separate FBX paths** (e.g. one file per root transform), prefer **one** 
 - `import_file` — Import generic Maya-recognised scene / geometry files
 - `import_fbx` — Import an FBX into the current scene; returns new node names
 - `export_obj` — Export the scene to OBJ
+- `export_alembic` — Export selected or specified objects to Alembic (.abc)
+- `export_usd` — Export geometry, transforms, and materials to USD (.usd/.usda/.usdc/.usdz) with explicit overwrite, allowed-root enforcement, atomic write, SHA-256, and validated AssetDescriptor
