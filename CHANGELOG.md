@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.54](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.53...v0.9.54) (2026-12-26)
+
+
+### Features
+
+* **maya-geometry:** add typed export_usd tool ([#671](https://github.com/dcc-mcp/dcc-mcp-maya/issues/671)) ([b1fef9c](https://github.com/dcc-mcp/dcc-mcp-maya/commit/b1fef9c5872ff38f7a6220777dac8a830a0f8548))
+
+
+### Documentation
+
+* refresh the generated DCC Buddy host matrix pointer ([#669](https://github.com/dcc-mcp/dcc-mcp-maya/issues/669)) ([345beb1](https://github.com/dcc-mcp/dcc-mcp-maya/commit/345beb140f25b973a19afab25d3e3b1dcc83dcc8))
+
 ## [0.9.53](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.52...v0.9.53) (2026-12-24)
 
 
