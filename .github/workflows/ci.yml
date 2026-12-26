@@ -88,11 +88,15 @@ jobs:
     name: core-latest compatibility
     runs-on: ubuntu-latest
     continue-on-error: true
+    permissions:
+      contents: read
     env:
       DCC_MCP_DISABLE_JOB_PERSISTENCE: "1"
       DCC_MCP_MAYA_JOB_STORAGE: ""
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v6
