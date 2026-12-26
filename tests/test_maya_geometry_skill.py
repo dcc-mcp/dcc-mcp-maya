@@ -435,7 +435,7 @@ def test_export_usd_loads_plugin_writes_atomically_and_returns_validated_descrip
     ]
     cmds.upAxis.return_value = "y"
     cmds.currentUnit.return_value = "cm"
-    cmds.help.return_value = "Flags:\n  -dp -defaultPrim String\n"
+    cmds.help.return_value = "Flags:\n  -dp -defaultPrim String\n  -rtx -exportRelativeTextures String\n"
     out_path = tmp_path / "hero.usda"
     payload = b"#usda 1.0\n"
 
@@ -670,6 +670,7 @@ def test_export_usd_bounds_exported_roots_and_supports_explicit_objects(tmp_path
     cmds_obj.ls.return_value = ["|heroCube"]
     cmds_obj.upAxis.return_value = "y"
     cmds_obj.currentUnit.return_value = "cm"
+    cmds_obj.help.return_value = "Flags:\n  -rtx -exportRelativeTextures String\n"
     out_path_obj = tmp_path / "obj.usda"
     cmds_obj.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"#usda 1.0\n")
 
@@ -742,6 +743,7 @@ def test_export_usd_atomic_no_clobber_and_pre_commit_descriptor_failure(tmp_path
     cmds.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
     cmds.upAxis.return_value = "y"
     cmds.currentUnit.return_value = "cm"
+    cmds.help.return_value = "Flags:\n  -rtx -exportRelativeTextures String\n"
 
     def _compete_and_write(**kwargs):
         # Simulate another process creating the destination during export.
@@ -767,6 +769,7 @@ def test_export_usd_atomic_no_clobber_and_pre_commit_descriptor_failure(tmp_path
     cmds2.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
     cmds2.upAxis.return_value = "y"
     cmds2.currentUnit.return_value = "cm"
+    cmds2.help.return_value = "Flags:\n  -rtx -exportRelativeTextures String\n"
     cmds2.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"#usda 1.0\n")
 
     import dcc_mcp_core.asset_import as ai_mod
@@ -852,6 +855,7 @@ def test_export_usd_rejects_non_finite_and_unadvanceable_frame_stride(tmp_path):
     cmds.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
     cmds.upAxis.return_value = "y"
     cmds.currentUnit.return_value = "cm"
+    cmds.help.return_value = "Flags:\n  -rtx -exportRelativeTextures String\n"
     cmds.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"#usda 1.0\n")
 
     for bad_kwargs in (
@@ -862,6 +866,7 @@ def test_export_usd_rejects_non_finite_and_unadvanceable_frame_stride(tmp_path):
         {"start_frame": 1, "end_frame": 2, "frame_stride": float("inf")},
         {"start_frame": 1, "end_frame": 2, "frame_stride": True},
         {"start_frame": 1, "end_frame": 2, "frame_stride": 1e-20},
+        {"start_frame": 1, "end_frame": 1, "frame_stride": 1e-20},
         {"start_frame": 0, "end_frame": 100, "frame_stride": 1e-20},
         {"start_frame": 1, "end_frame": 10000, "frame_stride": 0.001},
     ):
@@ -911,6 +916,7 @@ def test_export_usd_propagates_cancelled_error_before_commit(tmp_path, monkeypat
     cmds.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
     cmds.upAxis.return_value = "y"
     cmds.currentUnit.return_value = "cm"
+    cmds.help.return_value = "Flags:\n  -rtx -exportRelativeTextures String\n"
 
     def _write_then_cancel(**kwargs):
         Path(kwargs["file"]).write_bytes(b"#usda 1.0\nnew")
@@ -967,12 +973,18 @@ def test_export_usd_prefers_stage_metrics_over_maya_ui_units(tmp_path, monkeypat
     fake_geom = MagicMock()
     fake_geom.GetStageMetersPerUnit.return_value = 0.01
     fake_geom.GetStageUpAxis.return_value = "Y"
+    fake_layer = MagicMock()
+    fake_layer.Save.return_value = True
+    fake_sdf = MagicMock()
+    fake_sdf.Layer.FindOrOpen.return_value = fake_layer
     fake_pxr = MagicMock()
     fake_pxr.Usd = fake_usd
     fake_pxr.UsdGeom = fake_geom
+    fake_pxr.Sdf = fake_sdf
     monkeypatch.setitem(sys.modules, "pxr", fake_pxr)
     monkeypatch.setitem(sys.modules, "pxr.Usd", fake_usd)
     monkeypatch.setitem(sys.modules, "pxr.UsdGeom", fake_geom)
+    monkeypatch.setitem(sys.modules, "pxr.Sdf", fake_sdf)
 
     res = load_and_call(
         "maya-geometry/scripts/export_usd.py",
@@ -994,6 +1006,7 @@ def test_export_usd_normalizes_component_selection_and_short_staging_name(tmp_pa
     cmds.ls.return_value = ["|pCube1.f[0]", "|pCube1.f[1]", "|pSphere1.vtx[2]"]
     cmds.upAxis.return_value = "y"
     cmds.currentUnit.return_value = "cm"
+    cmds.help.return_value = "Flags:\n  -rtx -exportRelativeTextures String\n"
 
     seen_temp_names = []
 
@@ -1023,3 +1036,97 @@ def test_export_usd_normalizes_component_selection_and_short_staging_name(tmp_pa
     short_name = mod._temp_export_name("a" * 240 + ".usda", ".usda")
     assert len(short_name) < 80
     assert short_name.endswith(".usda")
+
+
+def test_export_usd_fails_closed_when_texture_rebase_fails(tmp_path, monkeypatch):
+    import sys
+
+    out_path = tmp_path / "legacy.usda"
+    out_path.write_bytes(b"original-usd")
+
+    def _make_cmds():
+        c = MagicMock()
+        c.pluginInfo.side_effect = [True, "0.13.0"]
+        c.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
+        c.help.return_value = "Flags:\n  -f -file String\n"
+        c.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"#usda 1.0\n")
+        return c
+
+    # 1. Layer.FindOrOpen returns None -> fail closed before commit.
+    fake_sdf_none = MagicMock()
+    fake_sdf_none.Layer.FindOrOpen.return_value = None
+    fake_pxr = MagicMock()
+    fake_pxr.Sdf = fake_sdf_none
+    monkeypatch.setitem(sys.modules, "pxr", fake_pxr)
+    monkeypatch.setitem(sys.modules, "pxr.Sdf", fake_sdf_none)
+
+    res_none = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        _make_cmds(),
+        "main",
+        file_path=str(out_path),
+        overwrite=True,
+    )
+    assert res_none["success"] is False
+    assert "rebase" in res_none["message"].lower()
+    assert out_path.read_bytes() == b"original-usd"
+    assert [p for p in tmp_path.iterdir() if p != out_path] == []
+
+    # 2. Layer.Save returns False -> fail closed before commit.
+    class _FakeAssetPath:
+        def __init__(self, path):
+            self.path = path
+
+    class _FakeProp:
+        default = _FakeAssetPath("../../sourceimages/albedo.png")
+
+    class _FakePath:
+        def IsPropertyPath(self):
+            return True
+
+    fake_layer = MagicMock()
+    fake_layer.GetPropertyAtPath.return_value = _FakeProp()
+    fake_layer.Traverse.side_effect = lambda _root, cb: cb(_FakePath())
+    fake_layer.Save.return_value = False
+    fake_sdf_save_fail = MagicMock()
+    fake_sdf_save_fail.AssetPath = _FakeAssetPath
+    fake_sdf_save_fail.Layer.FindOrOpen.return_value = fake_layer
+    fake_pxr.Sdf = fake_sdf_save_fail
+    monkeypatch.setitem(sys.modules, "pxr.Sdf", fake_sdf_save_fail)
+
+    res_save = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        _make_cmds(),
+        "main",
+        file_path=str(out_path),
+        overwrite=True,
+    )
+    assert res_save["success"] is False
+    assert "rebase" in res_save["message"].lower()
+    assert out_path.read_bytes() == b"original-usd"
+    assert [p for p in tmp_path.iterdir() if p != out_path] == []
+
+    # 3. export_materials=True with pxr.Sdf missing -> fail closed; export_materials=False -> succeeds.
+    monkeypatch.setitem(sys.modules, "pxr", None)
+    monkeypatch.setitem(sys.modules, "pxr.Sdf", None)
+    res_no_pxr = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        _make_cmds(),
+        "main",
+        file_path=str(out_path),
+        overwrite=True,
+        export_materials=True,
+    )
+    assert res_no_pxr["success"] is False
+    assert "rebase" in res_no_pxr["message"].lower()
+    assert out_path.read_bytes() == b"original-usd"
+
+    res_no_mat = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        _make_cmds(),
+        "main",
+        file_path=str(out_path),
+        overwrite=True,
+        export_materials=False,
+    )
+    assert res_no_mat["success"] is True, res_no_mat

@@ -336,16 +336,27 @@ def _read_usd_stage_metrics(usd_path: str) -> Optional[Tuple[str, float, str]]:
         return None
 
 
-def _rebase_relative_asset_paths(staged_path: str, final_dir: str) -> None:
-    """Rebase relative ``Sdf.AssetPath`` defaults from staging dir to final dir."""
+def _rebase_relative_asset_paths(staged_path: str, final_dir: str) -> Tuple[bool, Optional[str]]:
+    """Rebase relative ``Sdf.AssetPath`` defaults from staging dir to final dir.
+
+    Returns ``(changed, error)``. Fails closed (returns a non-``None`` error)
+    when ``pxr.Sdf`` is unavailable or opening/traversing/saving the staged
+    layer fails, so callers never publish broken relative texture targets.
+    """
     if not final_dir:
-        return
+        return False, None
     try:
         from pxr import Sdf  # noqa: PLC0415
-
+    except ImportError as exc:
+        return (
+            False,
+            "pxr.Sdf is unavailable; cannot rebase relative texture paths for MayaUSD "
+            "plugins without -exportRelativeTextures ({})".format(exc),
+        )
+    try:
         layer = Sdf.Layer.FindOrOpen(staged_path)
         if layer is None:
-            return
+            return False, "Sdf.Layer.FindOrOpen returned None for staged layer"
         staging_dir = os.path.dirname(staged_path)
         changed = [False]
 
@@ -371,10 +382,11 @@ def _rebase_relative_asset_paths(staged_path: str, final_dir: str) -> None:
                 changed[0] = True
 
         layer.Traverse(Sdf.Path.absoluteRootPath, _visit)
-        if changed[0]:
-            layer.Save()
-    except Exception:  # noqa: BLE001
-        return
+        if changed[0] and not layer.Save():
+            return False, "Sdf.Layer.Save returned False while rebasing relative texture paths"
+        return changed[0], None
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
 
 
 def _resolve_unit_and_axis(cmds: Any, staged_path: Optional[str] = None) -> Tuple[str, float, str]:
@@ -731,25 +743,24 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
                     "frame_stride must be > 0, got {!r}".format(frame_stride),
                     file_path=display_path,
                 )
-            if end_f > start_f:
-                span = end_f - start_f
-                max_abs = max(abs(start_f), abs(end_f))
-                if not math.isfinite(span) or max_abs + stride_f <= max_abs:
-                    return skill_error(
-                        "Invalid frame_stride",
-                        "frame_stride ({!r}) is too small to advance floating-point time across [{}, {}]".format(
-                            frame_stride, start_frame, end_frame
-                        ),
-                        file_path=display_path,
-                    )
-                if span / stride_f > _MAX_FRAME_SAMPLES:
-                    return skill_error(
-                        "Invalid frame_stride",
-                        "frame_stride ({!r}) exceeds the maximum sample count ({}) for range [{}, {}]".format(
-                            frame_stride, _MAX_FRAME_SAMPLES, start_frame, end_frame
-                        ),
-                        file_path=display_path,
-                    )
+            span = end_f - start_f
+            max_abs = max(abs(start_f), abs(end_f))
+            if not math.isfinite(span) or max_abs + stride_f <= max_abs:
+                return skill_error(
+                    "Invalid frame_stride",
+                    "frame_stride ({!r}) is too small to advance floating-point time across [{}, {}]".format(
+                        frame_stride, start_frame, end_frame
+                    ),
+                    file_path=display_path,
+                )
+            if span / stride_f > _MAX_FRAME_SAMPLES:
+                return skill_error(
+                    "Invalid frame_stride",
+                    "frame_stride ({!r}) exceeds the maximum sample count ({}) for range [{}, {}]".format(
+                        frame_stride, _MAX_FRAME_SAMPLES, start_frame, end_frame
+                    ),
+                    file_path=display_path,
+                )
 
         export_uvs_flag = _coerce_bool(export_uvs, "export_uvs")
         export_materials_flag = _coerce_bool(export_materials, "export_materials")
@@ -902,9 +913,6 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
 
         cmds.mayaUSDExport(**export_kwargs)
 
-        if not supports_relative_textures and ext != ".usdz" and parent_dir and os.path.isfile(temp_path):
-            _rebase_relative_asset_paths(temp_path, parent_dir)
-
         try:
             size_bytes, sha256 = _read_staged_metadata(temp_path, temp_name, temp_dir_fd)
         except FileNotFoundError:
@@ -928,6 +936,28 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
                     "Verify the target selection contains exportable geometry",
                 ],
             )
+
+        # Older MayaUSD plugins without -exportRelativeTextures write texture
+        # paths relative to the nested staging dir. Require pxr.Sdf rebasing
+        # to succeed when exporting materials into non-usdz files (fail closed
+        # so broken relative texture targets are never published silently).
+        if not supports_relative_textures and export_materials_flag and ext != ".usdz" and parent_dir:
+            rebased, rebase_error = _rebase_relative_asset_paths(temp_path, parent_dir)
+            if rebase_error is not None:
+                return skill_error(
+                    "Failed to rebase relative texture paths",
+                    rebase_error,
+                    file_path=display_path,
+                    plugin_version=plugin_version,
+                    applied_options=applied_options,
+                    possible_solutions=[
+                        "Upgrade maya-usd to a version supporting -exportRelativeTextures",
+                        "Ensure pxr.Sdf is importable in Maya's Python environment",
+                        "Pass export_materials=False if texture references are not needed",
+                    ],
+                )
+            if rebased:
+                size_bytes, sha256 = _read_staged_metadata(temp_path, temp_name, temp_dir_fd)
 
         # Prepare and validate descriptor from staged bytes BEFORE committing so
         # any hashing or validation error preserves an existing destination.
