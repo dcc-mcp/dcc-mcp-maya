@@ -215,3 +215,85 @@ tools:
         type: boolean
         default: true
         description: Write visibility state.
+- name: export_usd
+  description: Export Maya geometry, transforms, and materials to USD (.usd/.usda/.usdc/.usdz)
+    using Autodesk mayaUsdPlugin (mayaUSDExport). Requires overwrite=true to replace an
+    existing file, respects DCC_MCP_MAYA_EXPORT_ROOTS when set, writes atomically via a
+    sibling temp file, and returns size_bytes, sha256, and a validated AssetDescriptor.
+    Native USD export is monolithic, so cancellation cannot interrupt an active call.
+  execution: async
+  affinity: main
+  timeout_hint_secs: 300
+  annotations:
+    destructive_hint: true
+  group: geometry
+  input_schema:
+    type: object
+    required:
+    - file_path
+    properties:
+      file_path:
+        type: string
+        description: Destination .usd, .usda, .usdc, or .usdz path.
+      export_scope:
+        type: string
+        enum:
+        - all
+        - selection
+        default: all
+        description: Export all user DAG roots or the current selection. Ignored when objects is set.
+      objects:
+        type: array
+        items:
+          type: string
+        description: Optional explicit Maya DAG nodes to export as exportRoots.
+      overwrite:
+        type: boolean
+        default: false
+        description: Must be true to overwrite an existing file at file_path.
+      usd_format:
+        type: string
+        enum:
+        - usda
+        - usdc
+        description: Optional defaultUSDFormat override (usda or usdc). Inferred from .usda/.usdc suffix.
+      export_uvs:
+        type: boolean
+        default: true
+        description: Export mesh UV sets.
+      export_materials:
+        type: boolean
+        default: true
+        description: Export assigned materials as UsdPreviewSurface via useRegistry.
+      export_display_color:
+        type: boolean
+        default: true
+        description: Export displayColor primvar.
+      export_visibility:
+        type: boolean
+        default: true
+        description: Export DAG visibility state.
+      export_instances:
+        type: boolean
+        default: false
+        description: Export instanced shapes as USD instances.
+      strip_namespaces:
+        type: boolean
+        default: false
+        description: Strip Maya namespaces from exported prim names.
+      start_frame:
+        type: number
+        description: Optional animation start frame (requires end_frame).
+      end_frame:
+        type: number
+        description: Optional animation end frame (requires start_frame).
+      frame_stride:
+        type: number
+        description: Optional positive frame sampling stride when exporting a frame range.
+      default_prim:
+        type: string
+        description: Optional USD defaultPrim name (requires MayaUSD support).
+      include_all_roots:
+        type: boolean
+        default: false
+        description: Return all exported root names instead of truncating to the first 100.

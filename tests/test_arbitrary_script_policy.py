@@ -229,6 +229,7 @@ REVIEWED_NON_CODE_BEARING = {
     "maya-geometry/import_fbx": "fixed FBX MEL templates from validated typed params",
     "maya-geometry/export_obj": "fixed OBJ exporter plug-in name",
     "maya-geometry/export_alembic": "fixed Alembic exporter plug-in name",
+    "maya-geometry/export_usd": "fixed MayaUSD plug-in name and typed mayaUSDExport kwargs",
     "maya-import-to-scene/import_to_scene": "fixed FBX import templates from typed params",
     "maya-light-rig/create_three_point_rig": "fixed mtoa plug-in name",
     "maya-pipeline/publish_asset": "fixed FBX export template from typed params",

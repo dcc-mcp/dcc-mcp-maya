@@ -13,3 +13,4 @@ groups:
   - import_fbx
   - export_obj
   - export_alembic
+  - export_usd

@@ -420,4 +420,285 @@ def test_geometry_tools_yaml_declares_affinity():
     # Interchange skill must expose both export and import contracts.
     assert "name: export_fbx" in text
     assert "name: export_alembic" in text
+    assert "name: export_usd" in text
     assert "name: import_fbx" in text
+
+
+def test_export_usd_loads_plugin_writes_atomically_and_returns_validated_descriptor(tmp_path):
+    import hashlib
+
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [False, "0.32.0"]
+    cmds.ls.side_effect = [
+        ["|persp", "|top", "|front", "|side", "|heroCube"],
+        ["|heroCube|heroCubeShape"],
+    ]
+    cmds.upAxis.return_value = "y"
+    cmds.currentUnit.return_value = "cm"
+    cmds.help.return_value = "Flags:\n  -dp -defaultPrim String\n"
+    out_path = tmp_path / "hero.usda"
+    payload = b"#usda 1.0\n"
+
+    def _write_usd(**kwargs):
+        Path(kwargs["file"]).write_bytes(payload)
+
+    cmds.mayaUSDExport.side_effect = _write_usd
+
+    result = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+        default_prim="Hero",
+    )
+
+    assert result["success"] is True, result
+    ctx = result["context"]
+    assert out_path.read_bytes() == payload
+    assert ctx["format"] == "usda"
+    assert ctx["size_bytes"] == len(payload)
+    assert ctx["sha256"] == hashlib.sha256(payload).hexdigest()
+    assert ctx["export_scope"] == "all"
+    assert ctx["exported_roots"] == ["|heroCube"]
+    assert ctx["plugin_version"] == "0.32.0"
+    assert ctx["applied_options"]["defaultUSDFormat"] == "usda"
+    assert ctx["applied_options"]["shadingMode"] == "useRegistry"
+    assert ctx["applied_options"]["convertMaterialsTo"] == "UsdPreviewSurface"
+    assert ctx["applied_options"]["defaultPrim"] == "Hero"
+    cmds.loadPlugin.assert_called_once_with("mayaUsdPlugin")
+    cmds.select.assert_not_called()
+    desc = ctx["asset_descriptor"]
+    assert desc["variants"][0]["format"] == "usd"
+    assert desc["variants"][0]["local_path"] == str(out_path).replace("\\", "/")
+    assert desc["unit_hint"] == "centimeter"
+    assert desc["meters_per_unit"] == 0.01
+    assert desc["up_axis"] == "y"
+
+
+def test_export_usd_refuses_overwrite_unless_explicit(tmp_path):
+    cmds = MagicMock()
+    out_path = tmp_path / "existing.usda"
+    out_path.write_bytes(b"original")
+
+    result = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+    )
+
+    assert result["success"] is False
+    assert "overwrite" in result["message"].lower() or "already exists" in result["message"].lower()
+    assert out_path.read_bytes() == b"original"
+    cmds.mayaUSDExport.assert_not_called()
+
+
+def test_export_usd_preserves_existing_file_on_failure_and_cleans_temp(tmp_path):
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
+    out_path = tmp_path / "existing.usda"
+    out_path.write_bytes(b"original")
+
+    def _fail_after_partial(**kwargs):
+        Path(kwargs["file"]).write_bytes(b"partial")
+        raise RuntimeError("boom")
+
+    cmds.mayaUSDExport.side_effect = _fail_after_partial
+
+    result = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+        overwrite=True,
+    )
+
+    assert result["success"] is False
+    assert out_path.read_bytes() == b"original"
+    leftover = [p for p in tmp_path.iterdir() if p != out_path]
+    assert leftover == []
+
+
+def test_export_usd_enforces_allowed_roots_and_extension(tmp_path, monkeypatch):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.setenv("DCC_MCP_MAYA_EXPORT_ROOTS", str(allowed))
+    cmds = MagicMock()
+
+    outside_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(outside / "asset.usda"),
+    )
+    assert outside_res["success"] is False
+    assert "allowed export roots" in outside_res["message"].lower()
+
+    traversal_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(allowed / ".." / "outside" / "asset.usda"),
+    )
+    assert traversal_res["success"] is False
+    assert "allowed export roots" in traversal_res["message"].lower()
+
+    bad_ext = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(allowed / "asset.fbx"),
+    )
+    assert bad_ext["success"] is False
+    assert "extension" in bad_ext["message"].lower()
+    cmds.mayaUSDExport.assert_not_called()
+
+
+def test_export_usd_handles_empty_selection_empty_scene_and_missing_plugin(tmp_path):
+    out_path = tmp_path / "out.usda"
+
+    cmds_sel = MagicMock()
+    cmds_sel.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds_sel.ls.return_value = []
+    sel_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds_sel,
+        "main",
+        file_path=str(out_path),
+        export_scope="selection",
+    )
+    assert sel_res["success"] is False
+    assert "nothing to export" in sel_res["message"].lower()
+
+    cmds_empty = MagicMock()
+    cmds_empty.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds_empty.ls.side_effect = [["|persp", "|top", "|front", "|side"], []]
+    empty_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds_empty,
+        "main",
+        file_path=str(out_path),
+        export_scope="all",
+    )
+    assert empty_res["success"] is False
+    assert "empty" in empty_res["message"].lower()
+
+    cmds_no_plugin = MagicMock()
+    cmds_no_plugin.pluginInfo.return_value = False
+    cmds_no_plugin.loadPlugin.side_effect = RuntimeError("mayaUsdPlugin not found")
+    no_plugin_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds_no_plugin,
+        "main",
+        file_path=str(out_path),
+    )
+    assert no_plugin_res["success"] is False
+    assert "plugin unavailable" in no_plugin_res["message"].lower()
+    assert not out_path.exists()
+
+
+def test_export_usd_validates_frame_range_and_older_plugin_flags(tmp_path):
+    out_path = tmp_path / "anim.usda"
+    cmds = MagicMock()
+
+    incomplete = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+        start_frame=1,
+    )
+    assert incomplete["success"] is False
+    assert "frame range" in incomplete["message"].lower()
+
+    reversed_range = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+        start_frame=10,
+        end_frame=1,
+    )
+    assert reversed_range["success"] is False
+    assert "frame range" in reversed_range["message"].lower()
+
+    cmds_old = MagicMock()
+    cmds_old.pluginInfo.side_effect = [True, "0.13.0"]
+    cmds_old.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
+    cmds_old.help.return_value = "Flags:\n  -f -file String\n"
+    unsupported = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds_old,
+        "main",
+        file_path=str(out_path),
+        default_prim="Root",
+    )
+    assert unsupported["success"] is False
+    assert "defaultprim" in unsupported["message"].lower() or "defaultprim" in str(unsupported.get("error", "")).lower()
+    cmds_old.mayaUSDExport.assert_not_called()
+
+
+def test_export_usd_bounds_exported_roots_and_supports_explicit_objects(tmp_path):
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [True, "0.32.0"]
+    many_roots = ["|grp{}".format(i) for i in range(120)]
+    cmds.ls.side_effect = [many_roots, ["|grp0|mesh0"]]
+    cmds.upAxis.return_value = "y"
+    cmds.currentUnit.return_value = "cm"
+    out_path = tmp_path / "many.usdc"
+    cmds.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"PXR-USDC-fixture")
+
+    res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+        export_materials=False,
+    )
+    assert res["success"] is True, res
+    assert res["context"]["exported_root_count"] == 120
+    assert len(res["context"]["exported_roots"]) == 100
+    assert res["context"]["truncated"] is True
+    assert res["context"]["applied_options"]["shadingMode"] == "none"
+
+    cmds_obj = MagicMock()
+    cmds_obj.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds_obj.objExists.return_value = True
+    cmds_obj.ls.return_value = ["|heroCube"]
+    cmds_obj.upAxis.return_value = "y"
+    cmds_obj.currentUnit.return_value = "cm"
+    out_path_obj = tmp_path / "obj.usda"
+    cmds_obj.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"#usda 1.0\n")
+
+    obj_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds_obj,
+        "main",
+        file_path=str(out_path_obj),
+        objects=["heroCube"],
+    )
+    assert obj_res["success"] is True, obj_res
+    assert obj_res["context"]["export_scope"] == "objects"
+    assert obj_res["context"]["applied_options"]["exportRoots"] == ["|heroCube"]
+    assert obj_res["context"]["exported_roots"] == ["|heroCube"]
+
+
+def test_export_usd_reports_zero_byte_failure_without_replacing_target(tmp_path):
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
+    out_path = tmp_path / "empty.usda"
+    cmds.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"")
+
+    res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+    )
+    assert res["success"] is False
+    assert "0-byte" in res["message"]
+    assert not out_path.exists()
