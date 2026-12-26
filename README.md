@@ -47,7 +47,7 @@ The list must include `dcc_type=maya`. If it does not, follow the
 **dcc-mcp-maya** — Core Maya adapter for DCC Buddy — gateway-managed instance,
 mayapy-based MCP server.
 
-It is one of **49 host adapters** in the DCC Buddy catalog. Every adapter speaks the
+It is one of **51 host adapters** in the DCC Buddy catalog. Every adapter speaks the
 same MCP protocol and builds on the same core runtime contract; each one exposes the
 tools its own host needs on top of that.
 
