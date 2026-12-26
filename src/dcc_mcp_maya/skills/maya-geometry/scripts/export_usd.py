@@ -36,6 +36,8 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
+import tempfile
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -50,6 +52,13 @@ _VALID_EXPORT_SCOPES = ("all", "selection")
 _DEFAULT_CAMERAS = ("persp", "top", "front", "side")
 _MAX_REPORTED_ROOTS = 100
 _HASH_CHUNK_BYTES = 65536
+_SUPPORTS_DIR_FD = (
+    os.name != "nt"
+    and os.open in os.supports_dir_fd
+    and os.link in os.supports_dir_fd
+    and os.replace in os.supports_dir_fd
+    and os.unlink in os.supports_dir_fd
+)
 
 _USD_MIME_BY_EXTENSION = {
     ".usd": "model/vnd.usd",
@@ -76,8 +85,8 @@ def _normalize_display_path(path: str) -> str:
 
 
 def _resolve_real_path(path: str) -> str:
-    """Resolve symlinks and ``..`` segments to a canonical absolute path."""
-    expanded = os.path.expandvars(os.path.expanduser(path))
+    """Normalize separators, then resolve symlinks and ``..`` segments."""
+    expanded = os.path.expandvars(os.path.expanduser(path)).replace("\\", "/")
     return os.path.realpath(os.path.abspath(expanded))
 
 
@@ -166,6 +175,109 @@ def _sha256_file(path: str) -> str:
                 break
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _read_staged_metadata(
+    temp_path: str,
+    temp_name: str,
+    temp_dir_fd: Optional[int],
+) -> Tuple[int, str]:
+    """Read byte size and SHA-256 from the staged file before commit."""
+    digest = hashlib.sha256()
+    size_bytes = 0
+    if temp_dir_fd is not None and _SUPPORTS_DIR_FD:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        file_fd = os.open(temp_name, flags, dir_fd=temp_dir_fd)
+        with os.fdopen(file_fd, "rb") as handle:
+            while True:
+                chunk = handle.read(_HASH_CHUNK_BYTES)
+                if not chunk:
+                    break
+                size_bytes += len(chunk)
+                digest.update(chunk)
+        return size_bytes, digest.hexdigest()
+
+    with open(temp_path, "rb") as handle:
+        while True:
+            chunk = handle.read(_HASH_CHUNK_BYTES)
+            if not chunk:
+                break
+            size_bytes += len(chunk)
+            digest.update(chunk)
+    return size_bytes, digest.hexdigest()
+
+
+def _fd_is_under_root(dir_fd: int, root_real: str) -> bool:
+    """Verify an open directory fd descends from ``root_real`` via ``..``."""
+    try:
+        root_stat = os.stat(root_real)
+    except OSError:
+        return False
+    target_key = (root_stat.st_dev, root_stat.st_ino)
+    cur_fd = os.dup(dir_fd)
+    try:
+        while True:
+            cur_stat = os.fstat(cur_fd)
+            if (cur_stat.st_dev, cur_stat.st_ino) == target_key:
+                return True
+            parent_fd = os.open("..", os.O_RDONLY | getattr(os, "O_DIRECTORY", 0), dir_fd=cur_fd)
+            parent_stat = os.fstat(parent_fd)
+            if (parent_stat.st_dev, parent_stat.st_ino) == (cur_stat.st_dev, cur_stat.st_ino):
+                os.close(parent_fd)
+                return False
+            os.close(cur_fd)
+            cur_fd = parent_fd
+    except OSError:
+        return False
+    finally:
+        os.close(cur_fd)
+
+
+def _open_dir_anchored(path: str) -> int:
+    """Open ``path`` as a non-symlink directory descriptor on POSIX."""
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    return os.open(path, flags)
+
+
+def _remove_staging(
+    temp_dir: Optional[str],
+    temp_path: Optional[str],
+    temp_name: Optional[str],
+    temp_dir_fd: Optional[int],
+    parent_fd: Optional[int],
+) -> None:
+    """Best-effort cleanup of staged file and private staging directory."""
+    if temp_dir_fd is not None and temp_name and _SUPPORTS_DIR_FD:
+        try:
+            os.unlink(temp_name, dir_fd=temp_dir_fd)
+        except OSError:
+            pass
+    elif temp_path and os.path.exists(temp_path):
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
+
+    if temp_dir_fd is not None:
+        try:
+            os.close(temp_dir_fd)
+        except OSError:
+            pass
+
+    if temp_dir:
+        if parent_fd is not None and _SUPPORTS_DIR_FD:
+            try:
+                os.rmdir(os.path.basename(temp_dir), dir_fd=parent_fd)
+            except OSError:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+        else:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+    if parent_fd is not None:
+        try:
+            os.close(parent_fd)
+        except OSError:
+            pass
 
 
 def _resolve_unit_and_axis(cmds: Any) -> Tuple[str, float, str]:
@@ -273,7 +385,29 @@ def _resolve_export_targets(
             )
         resolved = []
         for name in cleaned:
-            long_names = cmds.ls(name, long=True) or [name]
+            long_names = list(cmds.ls(name, long=True) or [])
+            if not long_names:
+                return (
+                    None,
+                    [],
+                    skill_error(
+                        "Export target not found",
+                        "Object {!r} could not be resolved to a DAG node".format(name),
+                        missing_objects=[name],
+                    ),
+                )
+            if len(long_names) > 1:
+                return (
+                    None,
+                    [],
+                    skill_error(
+                        "Ambiguous export target",
+                        "Object {!r} matched multiple DAG nodes; supply a unique long DAG path".format(name),
+                        ambiguous_object=name,
+                        matches=long_names,
+                        possible_solutions=["Pass the full DAG path (starting with '|') to disambiguate"],
+                    ),
+                )
             resolved.append(long_names[0])
         return "objects", resolved, None
 
@@ -311,11 +445,9 @@ def _resolve_export_targets(
     return "all", user_roots or assemblies, None
 
 
-def _temp_export_path(target_real: str, ext: str) -> str:
-    parent_dir = os.path.dirname(target_real)
+def _temp_export_name(target_real: str, ext: str) -> str:
     stem = os.path.splitext(os.path.basename(target_real))[0] or "export"
-    temp_name = ".{}.{}.{}.tmp{}".format(stem, os.getpid(), uuid.uuid4().hex[:8], ext)
-    return os.path.join(parent_dir, temp_name)
+    return ".{}.{}.{}.tmp{}".format(stem, os.getpid(), uuid.uuid4().hex[:8], ext)
 
 
 def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
@@ -384,7 +516,11 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
         ``exported_root_count``, ``truncated``, ``plugin_version``,
         ``applied_options``, and validated ``asset_descriptor``.
     """
+    temp_dir = None
     temp_path = None
+    temp_name = None
+    temp_dir_fd = None
+    parent_fd = None
     try:
         import maya.cmds as cmds  # noqa: PLC0415
 
@@ -407,6 +543,7 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
                 possible_solutions=["Use a .usda, .usdc, .usd, or .usdz destination path"],
             )
 
+        allowed_roots = _allowed_export_roots()
         root_error = _validate_allowed_root(target_real)
         if root_error is not None:
             return root_error
@@ -459,12 +596,19 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
                 "end_frame ({}) must be >= start_frame ({})".format(end_frame, start_frame),
                 file_path=display_path,
             )
-        if frame_stride is not None and float(frame_stride) <= 0:
-            return skill_error(
-                "Invalid frame_stride",
-                "frame_stride must be > 0, got {!r}".format(frame_stride),
-                file_path=display_path,
-            )
+        if frame_stride is not None:
+            if start_frame is None or end_frame is None:
+                return skill_error(
+                    "frame_stride requires a frame range",
+                    "frame_stride cannot be used without both start_frame and end_frame",
+                    file_path=display_path,
+                )
+            if float(frame_stride) <= 0:
+                return skill_error(
+                    "Invalid frame_stride",
+                    "frame_stride must be > 0, got {!r}".format(frame_stride),
+                    file_path=display_path,
+                )
 
         export_uvs_flag = _coerce_bool(export_uvs, "export_uvs")
         export_materials_flag = _coerce_bool(export_materials, "export_materials")
@@ -509,6 +653,7 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
                 )
 
         parent_dir = os.path.dirname(target_real)
+        dest_name = os.path.basename(target_real)
         if parent_dir and not os.path.isdir(parent_dir):
             try:
                 os.makedirs(parent_dir, exist_ok=True)
@@ -520,18 +665,60 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
                     possible_solutions=["Verify write permissions on the parent directory"],
                 )
 
-        if parent_dir and not os.access(parent_dir, os.W_OK):
-            return skill_error(
-                "Output directory is not writable",
-                "No write permission for {}".format(parent_dir.replace("\\", "/")),
-                file_path=display_path,
-                possible_solutions=["Choose a writable directory or adjust permissions"],
-            )
+        if parent_dir:
+            parent_real = _resolve_real_path(parent_dir)
+            parent_root_error = _validate_allowed_root(os.path.join(parent_real, dest_name))
+            if parent_root_error is not None:
+                return parent_root_error
+            if not os.access(parent_real, os.W_OK):
+                return skill_error(
+                    "Output directory is not writable",
+                    "No write permission for {}".format(parent_real.replace("\\", "/")),
+                    file_path=display_path,
+                    possible_solutions=["Choose a writable directory or adjust permissions"],
+                )
+            parent_dir = parent_real
+
+        if _SUPPORTS_DIR_FD and parent_dir:
+            try:
+                parent_fd = _open_dir_anchored(parent_dir)
+            except OSError as exc:
+                return skill_error(
+                    "Cannot anchor output directory",
+                    "Refusing to export into an unstable or symlinked directory: {}".format(exc),
+                    file_path=display_path,
+                )
+            if allowed_roots and not any(_fd_is_under_root(parent_fd, root) for root in allowed_roots):
+                return skill_error(
+                    "Output path is outside allowed export roots",
+                    "{} is configured; opened destination directory resolved outside allowed roots.".format(
+                        ENV_EXPORT_ROOTS
+                    ),
+                    file_path=display_path,
+                    env_var=ENV_EXPORT_ROOTS,
+                    allowed_root_count=len(allowed_roots),
+                )
 
         _check_cancelled()
 
-        temp_path = _temp_export_path(target_real, ext)
-        temp_maya_path = _normalize_display_path(temp_path)
+        # Stage inside a private 0700 sibling directory so local principals cannot
+        # replace the staging entry while Maya writes. Note: cmds.mayaUSDExport only
+        # accepts a pathname string (no dir_fd API); all Python-side staging reads,
+        # hashing, atomic publication, and cleanup are anchored to open fds on POSIX.
+        temp_dir = tempfile.mkdtemp(prefix=".usd-export-", dir=parent_dir or None)
+        if _SUPPORTS_DIR_FD:
+            temp_dir_fd = _open_dir_anchored(temp_dir)
+            if allowed_roots and not any(_fd_is_under_root(temp_dir_fd, root) for root in allowed_roots):
+                return skill_error(
+                    "Output path is outside allowed export roots",
+                    "Staging directory escaped {}.".format(ENV_EXPORT_ROOTS),
+                    file_path=display_path,
+                    env_var=ENV_EXPORT_ROOTS,
+                    allowed_root_count=len(allowed_roots),
+                )
+        temp_name = _temp_export_name(target_real, ext)
+        temp_path = os.path.join(temp_dir, temp_name)
+        temp_maya_path = temp_path.replace("\\", "/")
 
         export_kwargs: Dict[str, Any] = {
             "file": temp_maya_path,
@@ -568,7 +755,9 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
 
         cmds.mayaUSDExport(**export_kwargs)
 
-        if not os.path.isfile(temp_path):
+        try:
+            size_bytes, sha256 = _read_staged_metadata(temp_path, temp_name, temp_dir_fd)
+        except FileNotFoundError:
             return skill_error(
                 "USD export reported success but the file is missing",
                 "{} was not created by mayaUSDExport".format(display_path),
@@ -577,7 +766,6 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
                 applied_options=applied_options,
             )
 
-        size_bytes = os.path.getsize(temp_path)
         if size_bytes == 0:
             return skill_error(
                 "USD export wrote a 0-byte file",
@@ -591,10 +779,8 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
                 ],
             )
 
-        os.replace(temp_path, target_real)
-        temp_path = None
-
-        sha256 = _sha256_file(target_real)
+        # Prepare and validate descriptor from staged bytes BEFORE committing so
+        # any hashing or validation error preserves an existing destination.
         unit_hint, meters_per_unit, up_axis = _resolve_unit_and_axis(cmds)
         descriptor = _build_validated_descriptor(
             file_path=display_path,
@@ -606,6 +792,42 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
             sha256=sha256,
             export_scope=str(effective_scope),
         )
+
+        # Commit atomically: use no-clobber hardlink when overwrite=False so a
+        # competing writer creating the destination mid-export is never clobbered.
+        if overwrite_flag:
+            if _SUPPORTS_DIR_FD and temp_dir_fd is not None and parent_fd is not None:
+                os.replace(temp_name, dest_name, src_dir_fd=temp_dir_fd, dst_dir_fd=parent_fd)
+            else:
+                os.replace(temp_path, target_real)
+            temp_path = None
+            temp_name = None
+        else:
+            try:
+                if _SUPPORTS_DIR_FD and temp_dir_fd is not None and parent_fd is not None:
+                    os.link(temp_name, dest_name, src_dir_fd=temp_dir_fd, dst_dir_fd=parent_fd)
+                else:
+                    os.link(temp_path, target_real)
+            except FileExistsError:
+                return skill_error(
+                    "Output file already exists",
+                    "{} already exists and overwrite is False".format(display_path),
+                    file_path=display_path,
+                    possible_solutions=[
+                        "Set overwrite=True to replace the existing file",
+                        "Choose a different destination path",
+                    ],
+                )
+            except OSError as exc:
+                return skill_error(
+                    "Atomic no-clobber publish failed",
+                    "Could not commit {} without overwrite: {}".format(display_path, exc),
+                    file_path=display_path,
+                    possible_solutions=[
+                        "Ensure the destination filesystem supports atomic hard links",
+                        "Pass overwrite=True if replacing the destination is intentional",
+                    ],
+                )
 
         returned_roots = target_roots if include_all_roots_flag else target_roots[:_MAX_REPORTED_ROOTS]
         return skill_success(
@@ -638,11 +860,7 @@ def export_usd(  # noqa: PLR0913 — explicit typed USD export contract
     except Exception as exc:  # noqa: BLE001 — relay traceback to client
         return skill_exception(exc, message="Failed to export USD")
     finally:
-        if temp_path and os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except OSError:
-                pass
+        _remove_staging(temp_dir, temp_path, temp_name, temp_dir_fd, parent_fd)
 
 
 @skill_entry

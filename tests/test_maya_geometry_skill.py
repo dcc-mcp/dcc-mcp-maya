@@ -702,3 +702,107 @@ def test_export_usd_reports_zero_byte_failure_without_replacing_target(tmp_path)
     assert res["success"] is False
     assert "0-byte" in res["message"]
     assert not out_path.exists()
+
+
+def test_export_usd_rejects_ambiguous_objects_and_orphan_frame_stride(tmp_path):
+    out_path = tmp_path / "ambig.usda"
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds.objExists.return_value = True
+    cmds.ls.return_value = ["|grpA|cube", "|grpB|cube"]
+
+    ambig_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+        objects=["cube"],
+    )
+    assert ambig_res["success"] is False
+    assert "ambiguous" in ambig_res["message"].lower()
+    assert ambig_res["context"]["matches"] == ["|grpA|cube", "|grpB|cube"]
+    cmds.mayaUSDExport.assert_not_called()
+
+    stride_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+        frame_stride=2,
+    )
+    assert stride_res["success"] is False
+    assert "frame_stride" in stride_res["message"].lower()
+    cmds.mayaUSDExport.assert_not_called()
+
+
+def test_export_usd_atomic_no_clobber_and_pre_commit_descriptor_failure(tmp_path, monkeypatch):
+    out_path = tmp_path / "race.usda"
+    cmds = MagicMock()
+    cmds.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
+    cmds.upAxis.return_value = "y"
+    cmds.currentUnit.return_value = "cm"
+
+    def _compete_and_write(**kwargs):
+        # Simulate another process creating the destination during export.
+        out_path.write_bytes(b"competing-writer")
+        Path(kwargs["file"]).write_bytes(b"#usda 1.0\n")
+
+    cmds.mayaUSDExport.side_effect = _compete_and_write
+    race_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds,
+        "main",
+        file_path=str(out_path),
+        overwrite=False,
+    )
+    assert race_res["success"] is False
+    assert "already exists" in race_res["message"].lower()
+    assert out_path.read_bytes() == b"competing-writer"
+    assert [p for p in tmp_path.iterdir() if p != out_path] == []
+
+    # Pre-commit failure (before os.replace) must preserve existing file on overwrite=True.
+    cmds2 = MagicMock()
+    cmds2.pluginInfo.side_effect = [True, "0.32.0"]
+    cmds2.ls.side_effect = [["|cube"], ["|cube|cubeShape"]]
+    cmds2.upAxis.return_value = "y"
+    cmds2.currentUnit.return_value = "cm"
+    cmds2.mayaUSDExport.side_effect = lambda **kw: Path(kw["file"]).write_bytes(b"#usda 1.0\n")
+
+    import dcc_mcp_core.asset_import as ai_mod
+
+    monkeypatch.setattr(
+        ai_mod.AssetDescriptor,
+        "validate",
+        lambda _self: (_ for _ in ()).throw(RuntimeError("descriptor boom")),
+    )
+    fail_res = load_and_call(
+        "maya-geometry/scripts/export_usd.py",
+        cmds2,
+        "main",
+        file_path=str(out_path),
+        overwrite=True,
+    )
+    assert fail_res["success"] is False
+    assert out_path.read_bytes() == b"competing-writer"
+    assert [p for p in tmp_path.iterdir() if p != out_path] == []
+
+
+def test_export_usd_normalizes_backslashes_before_canonicalizing(tmp_path):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    import importlib.util
+
+    script_path = (
+        Path(__file__).parents[1] / "src" / "dcc_mcp_maya" / "skills" / "maya-geometry" / "scripts" / "export_usd.py"
+    )
+    spec = importlib.util.spec_from_file_location("export_usd_sep_test", script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    mixed = str(allowed) + "/sub\\..\\..\\outside/asset.usda"
+    resolved = mod._resolve_real_path(mixed)
+    assert not mod._is_under_root(resolved, mod._resolve_real_path(str(allowed)))
+    assert mod._is_under_root(resolved, mod._resolve_real_path(str(outside)))

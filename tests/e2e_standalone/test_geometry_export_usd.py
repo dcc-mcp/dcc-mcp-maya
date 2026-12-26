@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import os
 from pathlib import Path
 
 import pytest
@@ -13,16 +14,18 @@ from ._support import _load_script, _new_scene, cmds
 pytestmark = pytest.mark.e2e
 
 _REPO_SKILLS = Path(__file__).resolve().parents[2] / "src" / "dcc_mcp_maya" / "skills"
+_ENV_USE_CHECKOUT_SCRIPTS = "DCC_MCP_MAYA_E2E_USE_CHECKOUT_SCRIPTS"
 
 
 def _load_geometry_script(script_name: str):
-    """Load from this checkout when available so stale user modules cannot mask edits."""
-    candidate = _REPO_SKILLS / "maya-geometry" / "scripts" / (script_name + ".py")
-    if candidate.is_file():
-        spec = importlib.util.spec_from_file_location("maya_geometry_" + script_name, candidate)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
+    """Load packaged scripts by default; opt into checkout-first loading explicitly."""
+    if os.environ.get(_ENV_USE_CHECKOUT_SCRIPTS) == "1":
+        candidate = _REPO_SKILLS / "maya-geometry" / "scripts" / (script_name + ".py")
+        if candidate.is_file():
+            spec = importlib.util.spec_from_file_location("maya_geometry_" + script_name, candidate)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
     return _load_script("maya-geometry", script_name)
 
 
