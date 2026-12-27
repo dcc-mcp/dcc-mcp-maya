@@ -1020,31 +1020,50 @@ def test_write_cache_honours_explicit_frames_and_formats():
     assert "cacheableNode" not in kwargs
 
 
-@pytest.mark.parametrize("fail", [False, True])
-def test_cache_scopes_dg_evaluation(fail):
+@pytest.mark.parametrize("case", ["moving", "stalled", "failed", "not_dg", "not_restored"])
+def test_cache_scopes_dg_evaluation(case):
     cmds = _FakeCmds(existing={"cloth": "nCloth"})
+    state = {"mode": "parallel", "scene": 3, "native": 3}
     calls = []
 
     def evaluation(**kwargs):
         if kwargs.get("query"):
-            return ["parallel"]
-        calls.append(kwargs["mode"])
+            return [state["mode"]]
+        mode = kwargs["mode"]
+        calls.append(mode)
+        if (mode == "off" and case != "not_dg") or (mode == "parallel" and case != "not_restored"):
+            state["mode"] = mode
 
     def write(**kwargs):
         calls.append(kwargs["cacheableNode"])
-        if fail:
+        if case == "failed":
             raise RuntimeError("write failed")
+        state["scene"] = 6
+        if case != "stalled":
+            state["native"] = 6
 
     cmds.evaluationManager = evaluation
-    cmds.currentTime = lambda t, update: calls.append((t, update))
+    cmds.currentTime = lambda *args, **kw: state["scene"] if kw.get("query") else calls.append(args[0])
+    cmds.getAttr = lambda plug: state["native"]
+    cmds.listConnections = lambda plug, **kw: ["nucleus1"]
     cmds.cacheFile = write
     args = dict(nodes=["cloth"], directory="/tmp/cache", use_dg=True, start_frame=3, end_frame=6)
-    if fail:
+    if case == "failed":
         with pytest.raises(RuntimeError, match="write failed"):
             write_cache(cmds, **args)
+    elif case == "not_dg":
+        with pytest.raises(NucleusContractError, match="did not enter"):
+            write_cache(cmds, **args)
+    elif case == "not_restored":
+        with pytest.raises(RuntimeError, match="not restored"):
+            write_cache(cmds, **args)
     else:
-        assert write_cache(cmds, **args)["caches"][0]["used_dg"] is True
-    assert calls == ["off", (3, True), "cloth", "parallel"]
+        report = write_cache(cmds, **args)["caches"][0]["evaluation"]
+        assert report["mode_before"] == report["mode_after"] == "parallel"
+        assert report["start"]["solver_time"] == 3
+        assert report["after_write"]["scene"] == 6
+        assert report["after_write"]["solver_time"] == (3 if case == "stalled" else 6)
+    assert calls == (["off", "parallel"] if case == "not_dg" else ["off", 3, "cloth", "parallel"])
 
 
 def test_write_cache_requires_a_directory():

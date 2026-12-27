@@ -879,6 +879,21 @@ def create_rigid_constraint(
 # ---------------------------------------------------------------------------
 
 
+def _cloth_clocks(cmds: Any, shape: str) -> Dict[str, Any]:
+    """Observe native clocks only. Time movement does not prove deformation."""
+    clocks: Dict[str, Any] = {"scene": None, "cloth": None, "solver": None, "solver_time": None}
+    try:
+        clocks["scene"] = float(cmds.currentTime(query=True))
+        clocks["cloth"] = float(cmds.getAttr(shape + ".currentTime"))
+        solvers = cmds.listConnections(shape + ".nextState", source=True, destination=False, type="nucleus") or []
+        if len(solvers) == 1:
+            clocks["solver"] = solvers[0]
+            clocks["solver_time"] = float(cmds.getAttr(solvers[0] + ".currentTime"))
+    except (RuntimeError, TypeError, ValueError):
+        clocks["incomplete"] = True
+    return clocks
+
+
 def write_cache(
     cmds: Any,
     nodes: Sequence[str],
@@ -945,20 +960,31 @@ def write_cache(
         # Parallel evaluation can return a repeated start state on nCloth
         # graphs. Make sequential DG evaluation explicit and strictly scoped.
         previous = None
+        observation: Dict[str, Any] = {}
         if use_dg and "cacheableNode" in kwargs:
             previous = cmds.evaluationManager(query=True, mode=True)[0]
+            observation["mode_before"] = previous
         try:
             if previous is not None:
                 cmds.evaluationManager(mode="off")
+                if cmds.evaluationManager(query=True, mode=True)[0] != "off":
+                    raise NucleusContractError("Maya did not enter DG mode")
                 cmds.currentTime(frame_range[0], update=True)
+                observation["start"] = _cloth_clocks(cmds, shape)
             cmds.cacheFile(**kwargs)
+            if previous is not None:
+                observation["after_write"] = _cloth_clocks(cmds, shape)
         finally:
             if previous is not None:
                 cmds.evaluationManager(mode=previous)
+                observation["mode_after"] = cmds.evaluationManager(query=True, mode=True)[0]
+                if observation["mode_after"] != previous:
+                    raise RuntimeError("Maya evaluation mode not restored. Check the mode and any partial cache files.")
         written.append(
             {
                 "cache_node": None,
                 "used_dg": previous is not None,
+                "evaluation": observation,
                 "playback_attached": False,
                 "node": shape,
                 "file_name": name,
