@@ -1317,21 +1317,39 @@ def test_skill_create_dynamic_field_rejects_unsupported_flag():
     assert result["success"] is False
 
 
-def test_skill_create_ncache_writes_per_node():
+@pytest.mark.parametrize("case", ["empty", "stale", "zero", "unrelated", "success"])
+def test_skill_create_ncache_writes_per_node(tmp_path, case):
     cmds = _FakeCmds(existing={"nClothShape1": "nCloth"})
+    original = cmds.cacheFile
+    data = tmp_path / "cloth.mc"
+    if case == "stale":
+        data.write_bytes(b"old")
 
+    def write(**kwargs):
+        if case != "empty":
+            (tmp_path / "cloth.xml").write_text("<cache/>")
+        if case in {"success", "zero"}:
+            data.write_bytes(b"data" if case == "success" else b"")
+        if case == "unrelated":
+            (tmp_path / "other.mc").write_bytes(b"data")
+        return original(**kwargs)
+
+    cmds.cacheFile = write
     result = load_and_call(
         "maya-dynamics/scripts/create_ncache.py",
         cmds,
         "main",
         objects=["nClothShape1"],
-        directory="/tmp/cache",
+        directory=str(tmp_path),
+        file_name="cloth",
         start_frame=1,
         end_frame=24,
     )
-
-    assert result["success"] is True, result
-    assert result["context"]["count"] == 1
+    assert result["success"] is (case == "success"), result
+    if case == "success":
+        assert result["context"]["count"] == 1
+    else:
+        assert "Unverified nCache" in result["message"]
 
 
 def test_skill_delete_ncache_removes_cache_nodes():
