@@ -324,7 +324,7 @@ def test_create_nucleus_solver_applies_global_settings():
 
     assert result["nucleus"] == "nucleus1"
     assert _calls(cmds, "nucleus")[0][1]["name"] == "solverA"
-    assert _setattr(cmds)["nucleus1.substeps"] == (4,)
+    assert _setattr(cmds)["nucleus1.subSteps"] == (4,)
 
 
 def test_set_nucleus_properties_auto_detects_solver():

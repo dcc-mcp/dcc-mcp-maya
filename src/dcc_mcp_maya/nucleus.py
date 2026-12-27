@@ -106,7 +106,7 @@ NUCLEUS_ATTRS: Dict[str, str] = {
     "wind_direction": "windDirection",
     "wind_noise": "windNoise",
     "air_density": "airDensity",
-    "substeps": "substeps",
+    "substeps": "subSteps",
     "max_collision_iterations": "maxCollisionIterations",
     "collision_tolerance": "collisionTolerance",
     "space_scale": "spaceScale",
