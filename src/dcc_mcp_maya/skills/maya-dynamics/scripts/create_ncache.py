@@ -39,6 +39,7 @@ def create_ncache(
     cache_format: str = "OneFile",
     data_format: str = "mcc",
     world_space: bool = False,
+    use_dg: bool = False,
 ) -> dict:
     """Write one cache file per node over the requested frame range."""
     try:
@@ -69,6 +70,7 @@ def create_ncache(
             cache_format=cache_format,
             data_format=data_format,
             world_space=world_space,
+            use_dg=use_dg,
             on_cancelled=check_maya_cancelled,
         )
         after = _outputs(directory)
@@ -83,7 +85,7 @@ def create_ncache(
             ):
                 return maya_error(
                     "Unverified nCache output",
-                    "Maya returned without a matching descriptor and new non-empty data. Inspect the scene for a cache node before retrying.",
+                    "Maya returned without a matching descriptor and new non-empty data. Inspect partial files before retrying.",
                 )
         return maya_success(
             "Wrote {} cache(s) for frames {} - {}".format(
@@ -95,7 +97,7 @@ def create_ncache(
             count=result["count"],
             frame_range=result["frame_range"],
             directory=directory,
-            prompt="Detach or remove these caches later with delete_ncache.",
+            prompt="Files written only. Playback attachment and solver motion have not been verified.",
         )
     except NucleusContractError as exc:
         return maya_error(

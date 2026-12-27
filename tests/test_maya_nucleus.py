@@ -986,17 +986,20 @@ def test_write_cache_uses_scene_range_when_frames_omitted():
     assert kwargs["format"] == "OneFile"
     assert kwargs["startTime"] == 1.0
     assert kwargs["endTime"] == 120.0
-    # A real cacheFile node must be created, otherwise the cache is written
-    # but never drives the geometry back.
-    assert kwargs["createCacheNode"] is True
+    assert kwargs["cacheableNode"] == "nClothShape1"
+    assert "createCacheNode" not in kwargs
+    assert "points" not in kwargs
+    assert "worldSpace" not in kwargs
+    assert result["caches"][0]["cache_node"] is None
+    assert result["caches"][0]["playback_attached"] is False
 
 
 def test_write_cache_honours_explicit_frames_and_formats():
-    cmds = _FakeCmds(existing={"nClothShape1": "nCloth"})
+    cmds = _FakeCmds(existing={"meshShape1": "mesh"})
 
     result = write_cache(
         cmds,
-        nodes=["nClothShape1"],
+        nodes=["meshShape1"],
         directory="/tmp/cache",
         start_frame=10,
         end_frame=50,
@@ -1012,6 +1015,36 @@ def test_write_cache_honours_explicit_frames_and_formats():
     assert kwargs["cacheFormat"] == "mcx"
     assert "dataFormat" not in kwargs
     assert kwargs["worldSpace"] is True
+    assert kwargs["points"] == "meshShape1"
+    assert "createCacheNode" not in kwargs
+    assert "cacheableNode" not in kwargs
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_cache_scopes_dg_evaluation(fail):
+    cmds = _FakeCmds(existing={"cloth": "nCloth"})
+    calls = []
+
+    def evaluation(**kwargs):
+        if kwargs.get("query"):
+            return ["parallel"]
+        calls.append(kwargs["mode"])
+
+    def write(**kwargs):
+        calls.append(kwargs["cacheableNode"])
+        if fail:
+            raise RuntimeError("write failed")
+
+    cmds.evaluationManager = evaluation
+    cmds.currentTime = lambda t, update: calls.append((t, update))
+    cmds.cacheFile = write
+    args = dict(nodes=["cloth"], directory="/tmp/cache", use_dg=True, start_frame=3, end_frame=6)
+    if fail:
+        with pytest.raises(RuntimeError, match="write failed"):
+            write_cache(cmds, **args)
+    else:
+        assert write_cache(cmds, **args)["caches"][0]["used_dg"] is True
+    assert calls == ["off", (3, True), "cloth", "parallel"]
 
 
 def test_write_cache_requires_a_directory():
@@ -1348,6 +1381,8 @@ def test_skill_create_ncache_writes_per_node(tmp_path, case):
     assert result["success"] is (case == "success"), result
     if case == "success":
         assert result["context"]["count"] == 1
+    elif case == "stale":
+        assert data.read_bytes() == b"old" and not (tmp_path / "cloth.xml").exists()
     else:
         assert "Unverified nCache" in result["message"]
 

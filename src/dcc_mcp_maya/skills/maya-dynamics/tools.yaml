@@ -202,6 +202,10 @@ tools:
         - mcc
         - mcx
         default: mcc
+      use_dg:
+        type: boolean
+        default: false
+        description: Temporarily use DG evaluation for nCloth writes and restore the previous mode. Advances scene time.
       world_space:
         type: boolean
         default: false
