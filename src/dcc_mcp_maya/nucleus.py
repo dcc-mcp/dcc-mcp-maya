@@ -879,6 +879,21 @@ def create_rigid_constraint(
 # ---------------------------------------------------------------------------
 
 
+def _cloth_clocks(cmds: Any, shape: str) -> Dict[str, Any]:
+    """Observe native clocks only. Time movement does not prove deformation."""
+    clocks: Dict[str, Any] = {"scene": None, "cloth": None, "solver": None, "solver_time": None}
+    try:
+        clocks["scene"] = float(cmds.currentTime(query=True))
+        clocks["cloth"] = float(cmds.getAttr(shape + ".currentTime"))
+        solvers = cmds.listConnections(shape + ".nextState", source=True, destination=False, type="nucleus") or []
+        if len(solvers) == 1:
+            clocks["solver"] = solvers[0]
+            clocks["solver_time"] = float(cmds.getAttr(solvers[0] + ".currentTime"))
+    except (RuntimeError, TypeError, ValueError):
+        clocks["incomplete"] = True
+    return clocks
+
+
 def write_cache(
     cmds: Any,
     nodes: Sequence[str],
@@ -890,6 +905,7 @@ def write_cache(
     data_format: str = "mcc",
     world_space: bool = False,
     on_cancelled: Any = None,
+    use_dg: bool = False,
 ) -> Dict[str, Any]:
     """Write one geometry cache per node using ``cmds.cacheFile``."""
     targets = validate_targets(cmds, nodes)
@@ -903,13 +919,28 @@ def write_cache(
 
     frame_range = resolve_frame_range(cmds, start_frame, end_frame)
 
-    written: List[Dict[str, Any]] = []
+    plan = []
     for index, target in enumerate(targets):
-        if on_cancelled is not None:
-            on_cancelled()
         shape = resolve_shape(cmds, target, CACHEABLE_NODE_TYPES)
         base = str(file_name or "").strip() or shape.rsplit("|", 1)[-1].rsplit(":", 1)[-1]
+        if base in {".", ".."} or any(c in base for c in "/\\:"):
+            raise NucleusContractError("Expected a cache file name without a path")
         name = base if len(targets) == 1 else "{}_{:02d}".format(base, index + 1)
+        plan.append((shape, name))
+
+    if os.path.isdir(cache_dir):
+        with os.scandir(cache_dir) as entries:
+            for entry in entries:
+                stem, ext = os.path.splitext(entry.name.casefold())
+                if ext in {".xml", ".mc", ".mcx", ".mcc"} and any(
+                    stem == name.casefold() or stem.startswith(name.casefold() + "frame") for _, name in plan
+                ):
+                    raise NucleusContractError("Cache output exists. Choose a fresh name or directory.")
+
+    written: List[Dict[str, Any]] = []
+    for shape, name in plan:
+        if on_cancelled is not None:
+            on_cancelled()
         kwargs: Dict[str, Any] = {
             "fileName": name,
             "directory": cache_dir,
@@ -918,24 +949,43 @@ def write_cache(
             "cacheFormat": data_format,
             "startTime": frame_range[0],
             "endTime": frame_range[1],
-            "points": shape,
-            "worldSpace": bool(world_space),
-            # Without -createCacheNode Maya writes the cache files but returns a
-            # bare file name and never drives the output geometry back.
-            "createCacheNode": True,
         }
-        created = cmds.cacheFile(**kwargs)
-        names: List[str] = []
-        if isinstance(created, (list, tuple)):
-            names = [str(item) for item in created]
-        elif created:
-            names = [str(created)]
-        cache_node = names[0] if names else None
-        if cache_node is None:
-            cache_node = _find_cache_node(cmds, shape, name)
+        # cacheFile -createCacheNode refers to an existing file. The write
+        # operation returns file names, never an attached playback node.
+        if cmds.nodeType(shape) == NCLOTH_NODE_TYPE:
+            kwargs["cacheableNode"] = shape
+        else:
+            kwargs["points"] = shape
+            kwargs["worldSpace"] = bool(world_space)
+        # Parallel evaluation can return a repeated start state on nCloth
+        # graphs. Make sequential DG evaluation explicit and strictly scoped.
+        previous = None
+        observation: Dict[str, Any] = {}
+        if use_dg and "cacheableNode" in kwargs:
+            previous = cmds.evaluationManager(query=True, mode=True)[0]
+            observation["mode_before"] = previous
+        try:
+            if previous is not None:
+                cmds.evaluationManager(mode="off")
+                if cmds.evaluationManager(query=True, mode=True)[0] != "off":
+                    raise NucleusContractError("Maya did not enter DG mode")
+                cmds.currentTime(frame_range[0], update=True)
+                observation["start"] = _cloth_clocks(cmds, shape)
+            cmds.cacheFile(**kwargs)
+            if previous is not None:
+                observation["after_write"] = _cloth_clocks(cmds, shape)
+        finally:
+            if previous is not None:
+                cmds.evaluationManager(mode=previous)
+                observation["mode_after"] = cmds.evaluationManager(query=True, mode=True)[0]
+                if observation["mode_after"] != previous:
+                    raise RuntimeError("Maya evaluation mode not restored. Check the mode and any partial cache files.")
         written.append(
             {
-                "cache_node": cache_node,
+                "cache_node": None,
+                "used_dg": previous is not None,
+                "evaluation": observation,
+                "playback_attached": False,
                 "node": shape,
                 "file_name": name,
                 "directory": cache_dir,

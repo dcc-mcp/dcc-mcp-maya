@@ -986,17 +986,20 @@ def test_write_cache_uses_scene_range_when_frames_omitted():
     assert kwargs["format"] == "OneFile"
     assert kwargs["startTime"] == 1.0
     assert kwargs["endTime"] == 120.0
-    # A real cacheFile node must be created, otherwise the cache is written
-    # but never drives the geometry back.
-    assert kwargs["createCacheNode"] is True
+    assert kwargs["cacheableNode"] == "nClothShape1"
+    assert "createCacheNode" not in kwargs
+    assert "points" not in kwargs
+    assert "worldSpace" not in kwargs
+    assert result["caches"][0]["cache_node"] is None
+    assert result["caches"][0]["playback_attached"] is False
 
 
 def test_write_cache_honours_explicit_frames_and_formats():
-    cmds = _FakeCmds(existing={"nClothShape1": "nCloth"})
+    cmds = _FakeCmds(existing={"meshShape1": "mesh"})
 
     result = write_cache(
         cmds,
-        nodes=["nClothShape1"],
+        nodes=["meshShape1"],
         directory="/tmp/cache",
         start_frame=10,
         end_frame=50,
@@ -1012,6 +1015,55 @@ def test_write_cache_honours_explicit_frames_and_formats():
     assert kwargs["cacheFormat"] == "mcx"
     assert "dataFormat" not in kwargs
     assert kwargs["worldSpace"] is True
+    assert kwargs["points"] == "meshShape1"
+    assert "createCacheNode" not in kwargs
+    assert "cacheableNode" not in kwargs
+
+
+@pytest.mark.parametrize("case", ["moving", "stalled", "failed", "not_dg", "not_restored"])
+def test_cache_scopes_dg_evaluation(case):
+    cmds = _FakeCmds(existing={"cloth": "nCloth"})
+    state = {"mode": "parallel", "scene": 3, "native": 3}
+    calls = []
+
+    def evaluation(**kwargs):
+        if kwargs.get("query"):
+            return [state["mode"]]
+        mode = kwargs["mode"]
+        calls.append(mode)
+        if (mode == "off" and case != "not_dg") or (mode == "parallel" and case != "not_restored"):
+            state["mode"] = mode
+
+    def write(**kwargs):
+        calls.append(kwargs["cacheableNode"])
+        if case == "failed":
+            raise RuntimeError("write failed")
+        state["scene"] = 6
+        if case != "stalled":
+            state["native"] = 6
+
+    cmds.evaluationManager = evaluation
+    cmds.currentTime = lambda *args, **kw: state["scene"] if kw.get("query") else calls.append(args[0])
+    cmds.getAttr = lambda plug: state["native"]
+    cmds.listConnections = lambda plug, **kw: ["nucleus1"]
+    cmds.cacheFile = write
+    args = dict(nodes=["cloth"], directory="/tmp/cache", use_dg=True, start_frame=3, end_frame=6)
+    if case == "failed":
+        with pytest.raises(RuntimeError, match="write failed"):
+            write_cache(cmds, **args)
+    elif case == "not_dg":
+        with pytest.raises(NucleusContractError, match="did not enter"):
+            write_cache(cmds, **args)
+    elif case == "not_restored":
+        with pytest.raises(RuntimeError, match="not restored"):
+            write_cache(cmds, **args)
+    else:
+        report = write_cache(cmds, **args)["caches"][0]["evaluation"]
+        assert report["mode_before"] == report["mode_after"] == "parallel"
+        assert report["start"]["solver_time"] == 3
+        assert report["after_write"]["scene"] == 6
+        assert report["after_write"]["solver_time"] == (3 if case == "stalled" else 6)
+    assert calls == (["off", "parallel"] if case == "not_dg" else ["off", 3, "cloth", "parallel"])
 
 
 def test_write_cache_requires_a_directory():
@@ -1317,21 +1369,41 @@ def test_skill_create_dynamic_field_rejects_unsupported_flag():
     assert result["success"] is False
 
 
-def test_skill_create_ncache_writes_per_node():
+@pytest.mark.parametrize("case", ["empty", "stale", "zero", "unrelated", "success"])
+def test_skill_create_ncache_writes_per_node(tmp_path, case):
     cmds = _FakeCmds(existing={"nClothShape1": "nCloth"})
+    original = cmds.cacheFile
+    data = tmp_path / "cloth.mc"
+    if case == "stale":
+        data.write_bytes(b"old")
 
+    def write(**kwargs):
+        if case != "empty":
+            (tmp_path / "cloth.xml").write_text("<cache/>")
+        if case in {"success", "zero"}:
+            data.write_bytes(b"data" if case == "success" else b"")
+        if case == "unrelated":
+            (tmp_path / "other.mc").write_bytes(b"data")
+        return original(**kwargs)
+
+    cmds.cacheFile = write
     result = load_and_call(
         "maya-dynamics/scripts/create_ncache.py",
         cmds,
         "main",
         objects=["nClothShape1"],
-        directory="/tmp/cache",
+        directory=str(tmp_path),
+        file_name="cloth",
         start_frame=1,
         end_frame=24,
     )
-
-    assert result["success"] is True, result
-    assert result["context"]["count"] == 1
+    assert result["success"] is (case == "success"), result
+    if case == "success":
+        assert result["context"]["count"] == 1
+    elif case == "stale":
+        assert data.read_bytes() == b"old" and not (tmp_path / "cloth.xml").exists()
+    else:
+        assert "Unverified nCache" in result["message"]
 
 
 def test_skill_delete_ncache_removes_cache_nodes():

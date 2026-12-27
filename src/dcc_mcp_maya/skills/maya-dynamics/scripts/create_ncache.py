@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import List, Optional
 
 from dcc_mcp_core.skill import skill_entry
@@ -16,6 +17,19 @@ from dcc_mcp_maya.nucleus import (
 from dcc_mcp_maya.nucleus import write_cache as _write_cache
 
 
+def _outputs(directory):
+    root = Path(directory)
+    if not root.is_dir():
+        return {}
+    files = {}
+    for path in root.iterdir():
+        if path.suffix.lower() in {".xml", ".mc", ".mcx", ".mcc"} and path.is_file():
+            stat = path.stat()
+            if stat.st_size:
+                files[path.name] = (stat.st_size, stat.st_mtime_ns)
+    return files
+
+
 def create_ncache(
     objects: Optional[List[str]] = None,
     directory: Optional[str] = None,
@@ -25,6 +39,7 @@ def create_ncache(
     cache_format: str = "OneFile",
     data_format: str = "mcc",
     world_space: bool = False,
+    use_dg: bool = False,
 ) -> dict:
     """Write one cache file per node over the requested frame range."""
     try:
@@ -44,6 +59,7 @@ def create_ncache(
                 possible_solutions=["Pass directory='<project>/cache/nCloth'."],
             )
 
+        before = _outputs(directory)
         result = _write_cache(
             cmds,
             nodes=targets,
@@ -54,8 +70,23 @@ def create_ncache(
             cache_format=cache_format,
             data_format=data_format,
             world_space=world_space,
+            use_dg=use_dg,
             on_cancelled=check_maya_cancelled,
         )
+        after = _outputs(directory)
+        changed = {key for key in after if before.get(key) != after[key]}
+        for cache in result["caches"]:
+            base = cache["file_name"]
+            extensions = (".mcx",) if data_format == "mcx" else (".mc", ".mcc")
+            data = [Path(key) for key in changed if key.lower().endswith(extensions)]
+            if base + ".xml" not in after or not any(
+                path.stem == base if cache_format == "OneFile" else path.stem.startswith(base + "Frame")
+                for path in data
+            ):
+                return maya_error(
+                    "Unverified nCache output",
+                    "Maya returned without a matching descriptor and new non-empty data. Inspect partial files before retrying.",
+                )
         return maya_success(
             "Wrote {} cache(s) for frames {} - {}".format(
                 result["count"],
@@ -66,7 +97,7 @@ def create_ncache(
             count=result["count"],
             frame_range=result["frame_range"],
             directory=directory,
-            prompt="Detach or remove these caches later with delete_ncache.",
+            prompt="Files written only. Playback attachment and solver motion have not been verified.",
         )
     except NucleusContractError as exc:
         return maya_error(
