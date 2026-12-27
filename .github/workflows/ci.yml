@@ -312,8 +312,11 @@ jobs:
           # Pin the smoke-test CLI to a published release.  The moving
           # ``latest`` alias can briefly exist without its platform manifest
           # while the CLI release assets are being uploaded.
-          curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/v0.23.3/scripts/install-cli.sh \
-            | bash -s -- --version 0.23.3
+          installer="$RUNNER_TEMP/install-cli.sh"
+          curl -fsSL --retry 3 --retry-max-time 45 --max-time 20 -o "$installer" \
+            https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/v0.23.3/scripts/install-cli.sh
+          bash "$installer" --version 0.23.3
+          test -x "$DCC_MCP_INSTALL_DIR/dccmcp"
           echo "$DCC_MCP_INSTALL_DIR" >> "$GITHUB_PATH"
 
       - name: Export tools/list snapshot
@@ -409,8 +412,11 @@ jobs:
           # Pin the smoke-test CLI to a published release.  The moving
           # ``latest`` alias can briefly exist without its platform manifest
           # while the CLI release assets are being uploaded.
-          curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/v0.23.3/scripts/install-cli.sh \
-            | bash -s -- --version 0.23.3
+          installer="$RUNNER_TEMP/install-cli.sh"
+          curl -fsSL --retry 3 --retry-max-time 45 --max-time 20 -o "$installer" \
+            https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/v0.23.3/scripts/install-cli.sh
+          bash "$installer" --version 0.23.3
+          test -x "$DCC_MCP_INSTALL_DIR/dccmcp"
           echo "$DCC_MCP_INSTALL_DIR" >> "$GITHUB_PATH"
 
       - name: Start Maya adapter service
