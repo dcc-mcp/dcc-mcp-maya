@@ -583,7 +583,25 @@ def create_nrigid(
         requested = str(name or "").strip()
         if requested:
             kwargs["name"] = requested if len(targets) == 1 else "{}_{:02d}".format(requested, index + 1)
-        cmds.nRigid(target, **kwargs)
+        if callable(getattr(cmds, "nRigid", None)):
+            cmds.nRigid(target, **kwargs)
+        else:
+            # Maya 2026 exposes the passive collider shelf action through MEL.
+            from maya import mel
+
+            previous = cmds.ls(selection=True, long=True) or []
+            try:
+                select_nodes(cmds, [target])
+                rigid_nodes = mel.eval("makeCollideNCloth()") or []
+                if len(rigid_nodes) != 1 or cmds.nodeType(rigid_nodes[0]) != NRIGID_NODE_TYPE:
+                    raise NucleusContractError("Expected one passive collider for the selected mesh")
+                if requested:
+                    cmds.rename(rigid_nodes[0], kwargs["name"])
+            finally:
+                if previous:
+                    select_nodes(cmds, previous)
+                else:
+                    cmds.select(clear=True)
 
     created = new_nodes(before, cmds, (NRIGID_NODE_TYPE,))
     for index, rigid in enumerate(created):
