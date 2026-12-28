@@ -324,7 +324,7 @@ def test_create_nucleus_solver_applies_global_settings():
 
     assert result["nucleus"] == "nucleus1"
     assert _calls(cmds, "nucleus")[0][1]["name"] == "solverA"
-    assert _setattr(cmds)["nucleus1.substeps"] == (4,)
+    assert _setattr(cmds)["nucleus1.subSteps"] == (4,)
 
 
 def test_set_nucleus_properties_auto_detects_solver():
@@ -1529,3 +1529,27 @@ if __name__ == "__main__" and MAYA_CHECK_ARGV in sys.argv:
     # Child-interpreter mode: boot Maya and compare the field tables. Kept out
     # of the pytest process because maya.standalone mutates global state.
     sys.exit(_maya_check_main())
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_native_passive_collider_on_maya_without_nrigid(monkeypatch, empty):
+    from types import SimpleNamespace
+
+    cmds = _FakeCmds(existing={"panel": "mesh"})
+    cmds.nRigid = None
+    original_ls = cmds.ls
+    cmds.ls = lambda **kw: ["old"] if kw.get("selection") else original_ls(**kw)
+
+    def collide(command):
+        assert command == "makeCollideNCloth()"
+        assert _calls(cmds, "select")[-1] == ("select", ["panel"])
+        return [] if empty else [cmds._spawn("nRigidShape", "nRigid")]
+
+    monkeypatch.setitem(sys.modules, "maya", SimpleNamespace(mel=SimpleNamespace(eval=collide)))
+    if empty:
+        with pytest.raises(NucleusContractError, match="Expected one"):
+            create_nrigid(cmds, objects=["panel"])
+    else:
+        result = create_nrigid(cmds, objects=["panel"])
+        assert result["nrigid_nodes"] == ["nRigidShape1"]
+    assert _calls(cmds, "select")[-1] == ("select", ["old"])
