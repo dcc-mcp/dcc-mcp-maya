@@ -26,6 +26,12 @@ from dcc_mcp_maya.nucleus import (
 )
 
 CACHE_DATA_EXTENSIONS: Tuple[str, ...] = (".mcc", ".mc", ".mcx")
+FORMAT_DATA_EXTENSIONS: Dict[str, Tuple[str, ...]] = {
+    "mcc": (".mc", ".mcc"),
+    "mc": (".mc", ".mcc"),
+    "mcx": (".mcx",),
+}
+VALID_CACHE_TYPES: Tuple[str, ...] = ("OneFile", "OneFilePerFrame")
 _FRAME_SUFFIX_RE = re.compile(r"^(.+)frame(-?\d+)$", re.IGNORECASE)
 
 REFUSAL_MISSING_DESCRIPTOR = "missing_descriptor"
@@ -34,10 +40,15 @@ REFUSAL_RANGE_MISMATCH = "range_mismatch"
 REFUSAL_UNATTACHED = "unattached"
 REFUSAL_STALLED_CLOCK = "stalled_clock"
 REFUSAL_STATIC = "static"
+REFUSAL_UNVERIFIED_CLOCK = "unverified_clock"
+REFUSAL_UNVERIFIED_MOTION = "unverified_motion"
+REFUSAL_TIME_NOT_RESTORED = "time_not_restored"
 
 DEFAULT_TIME_EPSILON = 1e-6
 DEFAULT_POSITION_EPSILON = 1e-6
 MAX_SAMPLED_VERTICES = 64
+DEFAULT_MAX_SAMPLE_FRAMES = 5
+MAX_DECLARED_FRAME_SPAN = 100000
 
 
 def _norm_dir(path: str) -> str:
@@ -89,15 +100,15 @@ def parse_cache_descriptor(xml_path: str) -> Tuple[Optional[Dict[str, Any]], Opt
             size_bytes=size,
         )
     try:
-        with open(path, "r", encoding="utf-8") as handle:
-            raw = handle.read()
+        with open(path, "rb") as handle:
+            raw_bytes = handle.read()
     except OSError as exc:
         return None, _make_refusal(
             REFUSAL_MISSING_DESCRIPTOR,
             "Unable to read cache descriptor {}: {}".format(path, exc),
             path=path,
         )
-    if not raw.strip():
+    if not raw_bytes.strip():
         return None, _make_refusal(
             REFUSAL_MISSING_DESCRIPTOR,
             "Cache descriptor file contains only whitespace: {}".format(path),
@@ -105,16 +116,26 @@ def parse_cache_descriptor(xml_path: str) -> Tuple[Optional[Dict[str, Any]], Opt
             size_bytes=size,
         )
     try:
-        root = ET.fromstring(raw)
-    except ET.ParseError as exc:
+        root = ET.fromstring(raw_bytes)
+    except (ET.ParseError, ValueError, UnicodeDecodeError) as exc:
         return None, _make_refusal(
             REFUSAL_MISSING_DESCRIPTOR,
             "Cache descriptor XML is malformed ({}): {}".format(path, exc),
             path=path,
         )
 
+    if root.tag != "Autodesk_Cache_File":
+        return None, _make_refusal(
+            REFUSAL_MISSING_DESCRIPTOR,
+            "Cache descriptor root element must be 'Autodesk_Cache_File', got '{}'.".format(root.tag),
+            path=path,
+            root_tag=root.tag,
+        )
+
     cache_type_el = root.find("cacheType")
     cache_type = cache_type_el.attrib.get("Type") if cache_type_el is not None else None
+    if cache_type is not None:
+        cache_type = cache_type.strip()
     data_format = cache_type_el.attrib.get("Format") if cache_type_el is not None else None
     if data_format:
         data_format = data_format.strip().lower()
@@ -137,6 +158,22 @@ def parse_cache_descriptor(xml_path: str) -> Tuple[Optional[Dict[str, Any]], Opt
     frame_range: Optional[List[float]] = None
     if range_ticks is not None and time_per_frame is not None:
         frame_range = [range_ticks[0] / time_per_frame, range_ticks[1] / time_per_frame]
+
+    missing_fields: List[str] = []
+    if not cache_type or cache_type not in VALID_CACHE_TYPES:
+        missing_fields.append("cacheType.Type")
+    if range_ticks is None:
+        missing_fields.append("time.Range")
+    if time_per_frame is None:
+        missing_fields.append("cacheTimePerFrame.TimePerFrame")
+    if missing_fields:
+        return None, _make_refusal(
+            REFUSAL_MISSING_DESCRIPTOR,
+            "Cache descriptor is missing required metadata: {}.".format(", ".join(missing_fields)),
+            path=path,
+            missing_fields=missing_fields,
+            cache_type=cache_type,
+        )
 
     version_el = root.find("cacheVersion")
     version = version_el.attrib.get("Version") if version_el is not None else None
@@ -178,12 +215,14 @@ def discover_cache_files(
     cache_dir: str,
     cache_name: str,
     expected_format: Optional[str] = None,
+    expected_layout: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Locate exact descriptor and data files for ``cache_name`` in ``cache_dir``.
 
     Covers ``OneFile`` (``<name>.<ext>``) and ``OneFilePerFrame``
     (``<name>Frame<N>.<ext>``) across ``.mcc``, ``.mc``, and ``.mcx``.
-    Avoids prefix collisions such as ``hero`` matching ``heroine``.
+    Avoids prefix collisions such as ``hero`` matching ``heroine`` and preserves
+    case sensitivity via ``os.path.normcase``.
     """
     result: Dict[str, Any] = {
         "directory": cache_dir,
@@ -198,20 +237,19 @@ def discover_cache_files(
     if not cache_dir or not cache_name or not os.path.isdir(cache_dir):
         return result
 
-    target_cf = cache_name.casefold()
+    target_key = os.path.normcase(cache_name)
     allowed_exts = CACHE_DATA_EXTENSIONS
     if expected_format:
-        ext = expected_format.strip().lower()
-        if not ext.startswith("."):
-            ext = "." + ext
-        if ext in CACHE_DATA_EXTENSIONS:
-            allowed_exts = (ext,)
+        fmt = expected_format.strip().lower().lstrip(".")
+        allowed_exts = FORMAT_DATA_EXTENSIONS.get(fmt, allowed_exts)
+    layout = str(expected_layout).strip() if expected_layout else None
 
     data_files: List[str] = []
     non_empty: List[str] = []
     empty: List[str] = []
     frame_numbers: List[int] = []
     formats_present: List[str] = []
+    exact_descriptor_found = False
 
     with os.scandir(cache_dir) as entries:
         for entry in entries:
@@ -219,15 +257,23 @@ def discover_cache_files(
                 continue
             stem, ext = os.path.splitext(entry.name)
             ext_lower = ext.lower()
-            stem_cf = stem.casefold()
-            if ext_lower == ".xml" and stem_cf == target_cf:
-                result["descriptor_path"] = entry.path
+            stem_key = os.path.normcase(stem)
+            if ext_lower == ".xml" and stem_key == target_key:
+                if stem == cache_name:
+                    result["descriptor_path"] = entry.path
+                    exact_descriptor_found = True
+                elif not exact_descriptor_found:
+                    result["descriptor_path"] = entry.path
                 continue
             if ext_lower not in allowed_exts:
                 continue
-            is_one_file = stem_cf == target_cf
+            is_one_file = stem_key == target_key
             frame_match = _FRAME_SUFFIX_RE.match(stem)
-            is_per_frame = bool(frame_match and frame_match.group(1).casefold() == target_cf)
+            is_per_frame = bool(frame_match and os.path.normcase(frame_match.group(1)) == target_key)
+            if layout == "OneFile":
+                is_per_frame = False
+            elif layout == "OneFilePerFrame":
+                is_one_file = False
             if not is_one_file and not is_per_frame:
                 continue
             data_files.append(entry.path)
@@ -308,6 +354,9 @@ def inspect_attachment(
     if not attached:
         matches_expected = False
         reason = "no_cache_node_in_history"
+    elif matched_node is not None and matched_node.get("enable") is False:
+        matches_expected = False
+        reason = "cache_disabled"
     elif matched_node is not None:
         matches_expected = True
         reason = "matched"
@@ -429,6 +478,32 @@ def _clock_span(values: Sequence[Optional[float]]) -> Optional[float]:
     return max(numeric) - min(numeric)
 
 
+def _default_range_frames(
+    start: float,
+    end: float,
+    max_samples: int = DEFAULT_MAX_SAMPLE_FRAMES,
+) -> List[float]:
+    """Return bounded frames across ``[start, end]``, including interior frames."""
+    s_val = float(start)
+    e_val = float(end)
+    if s_val == e_val:
+        return [s_val]
+    cap = max(2, int(max_samples))
+    span = abs(e_val - s_val)
+    if s_val.is_integer() and e_val.is_integer() and int(span) + 1 <= cap:
+        step = 1 if e_val >= s_val else -1
+        return [float(f) for f in range(int(s_val), int(e_val) + step, step)]
+    steps = cap - 1
+    frames: List[float] = []
+    for i in range(steps + 1):
+        val = s_val + (e_val - s_val) * (i / float(steps))
+        if s_val.is_integer() and e_val.is_integer():
+            val = float(round(val))
+        if val not in frames:
+            frames.append(val)
+    return frames
+
+
 def _resolve_sample_frames(
     explicit_frames: Optional[Sequence[float]],
     descriptor: Optional[Dict[str, Any]],
@@ -444,12 +519,10 @@ def _resolve_sample_frames(
                 frames.append(fval)
         return frames
     if start_frame is not None and end_frame is not None:
-        return (
-            [float(start_frame)] if float(start_frame) == float(end_frame) else [float(start_frame), float(end_frame)]
-        )
+        return _default_range_frames(float(start_frame), float(end_frame))
     if descriptor and descriptor.get("frame_range"):
         d_start, d_end = descriptor["frame_range"]
-        return [float(d_start)] if float(d_start) == float(d_end) else [float(d_start), float(d_end)]
+        return _default_range_frames(float(d_start), float(d_end))
     if current_time is not None:
         return [float(current_time)]
     return []
@@ -580,15 +653,29 @@ def inspect_ncache_playback(
                     )
                 )
 
-        # Check backing data files (stale / missing / empty).
+        # Check backing data files (stale / missing / empty) against the
+        # descriptor's declared layout and format so unrelated files never mask
+        # a missing cache.
         cache_type = (descriptor.get("cache_type") or "").strip()
+        effective_format = descriptor.get("data_format") or data_format
+        data_files = discover_cache_files(
+            resolved_dir or "",
+            resolved_name or "",
+            expected_format=effective_format,
+            expected_layout=cache_type or None,
+        )
+        expected_exts = FORMAT_DATA_EXTENSIONS.get(
+            (effective_format or "").strip().lower().lstrip("."),
+            CACHE_DATA_EXTENSIONS,
+        )
         if not data_files["non_empty_data_files"]:
             refusals.append(
                 _make_refusal(
                     REFUSAL_STALE,
                     "No non-empty nCache data files found for '{}' in '{}'.".format(resolved_name, resolved_dir),
                     empty_data_files=data_files["empty_data_files"],
-                    formats_checked=list(CACHE_DATA_EXTENSIONS),
+                    formats_checked=list(expected_exts),
+                    layout_checked=cache_type or None,
                 )
             )
         elif data_files["empty_data_files"]:
@@ -601,30 +688,77 @@ def inspect_ncache_playback(
             )
         elif cache_type == "OneFilePerFrame" and descriptor.get("frame_range"):
             d_start, d_end = descriptor["frame_range"]
-            expected_frames = set(range(int(round(d_start)), int(round(d_end)) + 1))
-            present_frames = set(data_files["frame_numbers"])
-            missing_frames = sorted(expected_frames - present_frames)
-            if missing_frames:
+            start_i = int(round(d_start))
+            end_i = int(round(d_end))
+            if end_i < start_i:
                 refusals.append(
                     _make_refusal(
-                        REFUSAL_STALE,
-                        "OneFilePerFrame cache is missing {} frame file(s).".format(len(missing_frames)),
-                        missing_frames=missing_frames[:20],
-                        missing_count=len(missing_frames),
+                        REFUSAL_RANGE_MISMATCH,
+                        "Descriptor frame range [{}, {}] is inverted.".format(start_i, end_i),
+                        frame_range=[start_i, end_i],
                     )
                 )
+            elif (end_i - start_i + 1) > MAX_DECLARED_FRAME_SPAN:
+                refusals.append(
+                    _make_refusal(
+                        REFUSAL_RANGE_MISMATCH,
+                        "Descriptor frame range [{}, {}] exceeds verification limit ({} frames).".format(
+                            start_i, end_i, MAX_DECLARED_FRAME_SPAN
+                        ),
+                        frame_range=[start_i, end_i],
+                        max_declared_frame_span=MAX_DECLARED_FRAME_SPAN,
+                    )
+                )
+            else:
+                total_expected = end_i - start_i + 1
+                present_frames = {f for f in data_files["frame_numbers"] if start_i <= f <= end_i}
+                missing_count = total_expected - len(present_frames)
+                if missing_count > 0:
+                    missing_preview: List[int] = []
+                    for frame_num in range(start_i, end_i + 1):
+                        if frame_num not in present_frames:
+                            missing_preview.append(frame_num)
+                            if len(missing_preview) >= 20:
+                                break
+                    refusals.append(
+                        _make_refusal(
+                            REFUSAL_STALE,
+                            "OneFilePerFrame cache is missing {} frame file(s).".format(missing_count),
+                            missing_frames=missing_preview,
+                            missing_count=missing_count,
+                        )
+                    )
 
     initial_clocks = inspect_clocks(cmds, shape)
     original_time = initial_clocks.get("scene")
     frames = _resolve_sample_frames(sample_frames, descriptor, start_frame, end_frame, original_time)
     reader = position_reader or _default_position_reader
 
+    sample_frames_out_of_range: List[float] = []
+    if sample_frames and descriptor is not None and descriptor.get("frame_range"):
+        d_start, d_end = descriptor["frame_range"]
+        lo = min(float(d_start), float(d_end)) - time_epsilon
+        hi = max(float(d_start), float(d_end)) + time_epsilon
+        sample_frames_out_of_range = [f for f in frames if f < lo or f > hi]
+        if sample_frames_out_of_range:
+            refusals.append(
+                _make_refusal(
+                    REFUSAL_RANGE_MISMATCH,
+                    "Requested sample_frames fall outside descriptor frame range [{}, {}].".format(d_start, d_end),
+                    out_of_range_frames=sample_frames_out_of_range,
+                    actual_range=descriptor["frame_range"],
+                )
+            )
+
     samples: List[Dict[str, Any]] = []
     position_samples: List[Optional[List[Tuple[float, float, float]]]] = []
     restored_time: Optional[float] = original_time
     time_restored = True
+    did_advance = bool(
+        advance_time and len(frames) >= 1 and original_time is not None and not sample_frames_out_of_range
+    )
 
-    if advance_time and len(frames) >= 2 and original_time is not None:
+    if did_advance:
         try:
             for frame in frames:
                 cmds.currentTime(frame, update=True)
@@ -646,6 +780,15 @@ def inspect_ncache_playback(
             except (RuntimeError, TypeError, ValueError):
                 restored_time = None
                 time_restored = False
+        if not time_restored:
+            refusals.append(
+                _make_refusal(
+                    REFUSAL_TIME_NOT_RESTORED,
+                    "Failed to restore scene currentTime to original frame {}.".format(original_time),
+                    original_time=original_time,
+                    restored_time=restored_time,
+                )
+            )
     else:
         sample_pos = reader(cmds, shape)
         samples.append(
@@ -684,6 +827,26 @@ def inspect_ncache_playback(
                     solver_span=solver_span,
                 )
             )
+        unverified_targets: List[str] = []
+        if cloth_advanced is None:
+            unverified_targets.append("nCloth.currentTime")
+        if solver_advanced is None:
+            if any(s["clocks"].get("solver_ambiguous") for s in samples):
+                unverified_targets.append("nucleus.currentTime (ambiguous)")
+            elif any(s["clocks"].get("solver_missing") for s in samples):
+                unverified_targets.append("nucleus.currentTime (missing)")
+            else:
+                unverified_targets.append("nucleus.currentTime")
+        if unverified_targets:
+            refusals.append(
+                _make_refusal(
+                    REFUSAL_UNVERIFIED_CLOCK,
+                    "Scene time advanced but {} could not be verified.".format(", ".join(unverified_targets)),
+                    unverified_targets=unverified_targets,
+                    solver_missing=bool(initial_clocks.get("solver_missing")),
+                    solver_ambiguous=bool(initial_clocks.get("solver_ambiguous")),
+                )
+            )
         if positions_changed is False:
             refusals.append(
                 _make_refusal(
@@ -694,10 +857,18 @@ def inspect_ncache_playback(
                     frames=frames,
                 )
             )
+        elif positions_changed is None:
+            refusals.append(
+                _make_refusal(
+                    REFUSAL_UNVERIFIED_MOTION,
+                    "Scene time advanced across sampled frames but comparable output positions were unavailable.",
+                    frames=frames,
+                )
+            )
 
     sampling = {
         "frames": frames,
-        "advance_time": bool(advance_time and len(frames) >= 2 and original_time is not None),
+        "advance_time": did_advance,
         "original_time": original_time,
         "restored_time": restored_time,
         "time_restored": time_restored,

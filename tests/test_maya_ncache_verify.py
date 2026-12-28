@@ -10,12 +10,16 @@ import yaml
 from conftest import load_and_call
 
 from dcc_mcp_maya.ncache_verify import (
+    MAX_DECLARED_FRAME_SPAN,
     REFUSAL_MISSING_DESCRIPTOR,
     REFUSAL_RANGE_MISMATCH,
     REFUSAL_STALE,
     REFUSAL_STALLED_CLOCK,
     REFUSAL_STATIC,
+    REFUSAL_TIME_NOT_RESTORED,
     REFUSAL_UNATTACHED,
+    REFUSAL_UNVERIFIED_CLOCK,
+    REFUSAL_UNVERIFIED_MOTION,
     discover_cache_files,
     inspect_clocks,
     inspect_ncache_playback,
@@ -420,3 +424,201 @@ def test_maya_dynamics_registers_read_only_inspect_tool() -> None:
 
     cache_group = next(g for g in groups if g["name"] == "cache")
     assert "inspect_ncache_playback" in cache_group["tools"]
+
+
+def test_parse_descriptor_rejects_invalid_encoding_and_non_ncache_xml(tmp_path: pathlib.Path) -> None:
+    bad_bytes = tmp_path / "bad_utf.xml"
+    bad_bytes.write_bytes(b"\xff\xfe")
+    desc, refusal = parse_cache_descriptor(str(bad_bytes))
+    assert desc is None
+    assert refusal is not None
+    assert refusal["code"] == REFUSAL_MISSING_DESCRIPTOR
+
+    stub_xml = tmp_path / "stub.xml"
+    stub_xml.write_text("<x/>", encoding="utf-8")
+    desc2, refusal2 = parse_cache_descriptor(str(stub_xml))
+    assert desc2 is None
+    assert refusal2 is not None
+    assert refusal2["code"] == REFUSAL_MISSING_DESCRIPTOR
+    assert refusal2["details"]["root_tag"] == "x"
+
+    missing_meta = tmp_path / "missing_meta.xml"
+    missing_meta.write_text("<Autodesk_Cache_File/>", encoding="utf-8")
+    desc3, refusal3 = parse_cache_descriptor(str(missing_meta))
+    assert desc3 is None
+    assert refusal3 is not None
+    assert refusal3["code"] == REFUSAL_MISSING_DESCRIPTOR
+    assert "cacheType.Type" in refusal3["details"]["missing_fields"]
+
+
+def test_discover_cache_files_mcc_accepts_mc_extension(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "hero", cache_type="OneFile", data_format="mcc", start_frame=1, end_frame=5)
+    (tmp_path / "hero.mc").write_bytes(b"mc-bytes")
+
+    found = discover_cache_files(str(tmp_path), "hero", expected_format="mcc")
+    assert [pathlib.Path(p).name for p in found["non_empty_data_files"]] == ["hero.mc"]
+
+    cmds = _make_attached_cmds(tmp_path, "hero")
+    report = inspect_ncache_playback(cmds, "nClothShape1", data_format="mcc")
+    assert report["ok"] is True, report
+
+
+def test_one_file_descriptor_not_masked_by_unrelated_per_frame_mcx(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "hero", cache_type="OneFile", data_format="mcc", start_frame=1, end_frame=5)
+    (tmp_path / "heroFrame1.mcx").write_bytes(b"unrelated-per-frame-data")
+    cmds = _make_attached_cmds(tmp_path, "hero")
+
+    report = inspect_ncache_playback(cmds, "nClothShape1")
+    assert report["ok"] is False
+    assert REFUSAL_STALE in _refusal_codes(report)
+
+
+def test_discover_cache_files_case_sensitive_on_posix(tmp_path: pathlib.Path) -> None:
+    import os
+
+    if os.path.normcase("Hero") == os.path.normcase("hero"):
+        pytest.skip("Current OS uses case-insensitive normcase")
+    (tmp_path / "hero.xml").write_text("<x/>", encoding="utf-8")
+    (tmp_path / "hero.mcc").write_bytes(b"lower")
+    (tmp_path / "Hero.xml").write_text("<x/>", encoding="utf-8")
+    (tmp_path / "Hero.mcc").write_bytes(b"")
+
+    found = discover_cache_files(str(tmp_path), "hero")
+    assert pathlib.Path(found["descriptor_path"]).name == "hero.xml"
+    assert [pathlib.Path(p).name for p in found["non_empty_data_files"]] == ["hero.mcc"]
+    assert found["empty_data_files"] == []
+
+
+def test_refusal_disabled_cache_file_explicit_and_derived(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "disabled", start_frame=1, end_frame=5)
+    (tmp_path / "disabled.mcc").write_bytes(b"data")
+    cmds = _make_attached_cmds(tmp_path, "disabled")
+    cmds.attrs["cacheFile1.enable"] = False
+
+    derived = inspect_ncache_playback(cmds, "nClothShape1")
+    assert derived["ok"] is False
+    assert REFUSAL_UNATTACHED in _refusal_codes(derived)
+    assert derived["attachment"]["reason"] == "cache_disabled"
+    assert derived["attachment"]["matched_node"] is not None
+
+    explicit = inspect_ncache_playback(cmds, "nClothShape1", directory=str(tmp_path), file_name="disabled")
+    assert explicit["ok"] is False
+    assert REFUSAL_UNATTACHED in _refusal_codes(explicit)
+    assert explicit["attachment"]["reason"] == "cache_disabled"
+
+
+def test_default_sampling_includes_interior_frames_for_looping_cache(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "loop", start_frame=1, end_frame=5)
+    (tmp_path / "loop.mcc").write_bytes(b"data")
+
+    def loop_pos(t: float) -> List[Tuple[float, float, float]]:
+        # Endpoints (1 and 5) match, interior frame 3 moves.
+        y = 1.0 if abs(t - 3.0) < 0.1 else 0.0
+        return [(0.0, y, 0.0), (1.0, y, 0.0)]
+
+    cmds = _make_attached_cmds(tmp_path, "loop", vertex_pos_fn=loop_pos)
+    report = inspect_ncache_playback(cmds, "nClothShape1")
+    assert report["ok"] is True, report
+    assert report["sampling"]["positions_changed"] is True
+    assert 3.0 in report["sampling"]["frames"]
+
+
+def test_one_file_per_frame_excessive_span_rejected_without_allocating(tmp_path: pathlib.Path) -> None:
+    _write_xml(
+        tmp_path,
+        "huge",
+        cache_type="OneFilePerFrame",
+        data_format="mcx",
+        start_frame=1,
+        end_frame=MAX_DECLARED_FRAME_SPAN + 10,
+    )
+    (tmp_path / "hugeFrame1.mcx").write_bytes(b"frame")
+    cmds = _make_attached_cmds(tmp_path, "huge")
+
+    report = inspect_ncache_playback(cmds, "nClothShape1", advance_time=False)
+    assert report["ok"] is False
+    assert REFUSAL_RANGE_MISMATCH in _refusal_codes(report)
+
+
+def test_sample_frames_out_of_range_refused_before_advancing_time(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "bounded", start_frame=1, end_frame=5)
+    (tmp_path / "bounded.mcc").write_bytes(b"data")
+    cmds = _make_attached_cmds(tmp_path, "bounded", initial_time=3.0)
+
+    report = inspect_ncache_playback(cmds, "nClothShape1", sample_frames=[100, 200])
+    assert report["ok"] is False
+    assert REFUSAL_RANGE_MISMATCH in _refusal_codes(report)
+    assert cmds.time_calls == []
+    assert cmds.time == 3.0
+
+
+def test_single_explicit_sample_frame_is_visited_and_restored(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "single", start_frame=1, end_frame=5)
+    (tmp_path / "single.mcc").write_bytes(b"data")
+    cmds = _make_attached_cmds(tmp_path, "single", initial_time=3.0)
+
+    report = inspect_ncache_playback(cmds, "nClothShape1", sample_frames=[2])
+    assert ("set", 2.0) in cmds.time_calls
+    assert cmds.time == 3.0
+    assert report["sampling"]["time_restored"] is True
+    assert report["sampling"]["samples"][0]["frame"] == 2.0
+    assert report["sampling"]["positions_available"] is False
+
+
+def test_unverified_cloth_and_solver_clocks_refused_when_advancing(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "unreadable_clock", start_frame=1, end_frame=5)
+    (tmp_path / "unreadable_clock.mcc").write_bytes(b"data")
+
+    def boom_clock(_t: float) -> float:
+        raise RuntimeError("unreadable")
+
+    cmds = _make_attached_cmds(tmp_path, "unreadable_clock", cloth_time_fn=boom_clock)
+    report = inspect_ncache_playback(cmds, "nClothShape1")
+    assert report["ok"] is False
+    assert REFUSAL_UNVERIFIED_CLOCK in _refusal_codes(report)
+
+    missing_solver = _make_attached_cmds(tmp_path, "unreadable_clock")
+    missing_solver.connections["nClothShape1.nextState"] = []
+    report_missing = inspect_ncache_playback(missing_solver, "nClothShape1")
+    assert report_missing["ok"] is False
+    assert REFUSAL_UNVERIFIED_CLOCK in _refusal_codes(report_missing)
+
+
+def test_unavailable_positions_refused_when_advancing_but_not_metadata_only(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "nopos", start_frame=1, end_frame=5)
+    (tmp_path / "nopos.mcc").write_bytes(b"data")
+    cmds = _make_attached_cmds(tmp_path, "nopos")
+
+    advancing = inspect_ncache_playback(cmds, "nClothShape1", position_reader=lambda _c, _s: None)
+    assert advancing["ok"] is False
+    assert REFUSAL_UNVERIFIED_MOTION in _refusal_codes(advancing)
+    assert advancing["sampling"]["positions_available"] is False
+    assert advancing["sampling"]["positions_changed"] is None
+
+    metadata_only = inspect_ncache_playback(
+        cmds,
+        "nClothShape1",
+        advance_time=False,
+        position_reader=lambda _c, _s: None,
+    )
+    assert metadata_only["ok"] is True, metadata_only
+
+
+def test_time_not_restored_refuses_verification(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "no_restore", start_frame=1, end_frame=5)
+    (tmp_path / "no_restore.mcc").write_bytes(b"data")
+    cmds = _make_attached_cmds(tmp_path, "no_restore", initial_time=3.0)
+
+    def stuck_restore(*args: Any, **kwargs: Any) -> float:
+        if kwargs.get("query"):
+            return 99.0 if cmds.time_calls else cmds.time
+        if args:
+            cmds.time = float(args[0])
+            cmds.time_calls.append(("set", cmds.time))
+        return cmds.time
+
+    cmds.currentTime = stuck_restore  # type: ignore[method-assign]
+    report = inspect_ncache_playback(cmds, "nClothShape1")
+    assert report["ok"] is False
+    assert REFUSAL_TIME_NOT_RESTORED in _refusal_codes(report)
+    assert report["sampling"]["time_restored"] is False
