@@ -474,10 +474,13 @@ def test_one_file_descriptor_not_masked_by_unrelated_per_frame_mcx(tmp_path: pat
 
 
 def test_discover_cache_files_case_sensitive_on_posix(tmp_path: pathlib.Path) -> None:
-    import os
+    probe_lower = tmp_path / "_case_probe"
+    probe_upper = tmp_path / "_CASE_PROBE"
+    probe_lower.write_bytes(b"a")
+    if probe_upper.exists():
+        pytest.skip("Temporary filesystem is case-insensitive")
+    probe_lower.unlink()
 
-    if os.path.normcase("Hero") == os.path.normcase("hero"):
-        pytest.skip("Current OS uses case-insensitive normcase")
     (tmp_path / "hero.xml").write_text("<x/>", encoding="utf-8")
     (tmp_path / "hero.mcc").write_bytes(b"lower")
     (tmp_path / "Hero.xml").write_text("<x/>", encoding="utf-8")
@@ -622,3 +625,75 @@ def test_time_not_restored_refuses_verification(tmp_path: pathlib.Path) -> None:
     assert report["ok"] is False
     assert REFUSAL_TIME_NOT_RESTORED in _refusal_codes(report)
     assert report["sampling"]["time_restored"] is False
+
+
+def test_parse_descriptor_rejects_unknown_encoding_and_non_finite_tpf(tmp_path: pathlib.Path) -> None:
+    unknown_enc = tmp_path / "bogus_enc.xml"
+    unknown_enc.write_bytes(b'<?xml version="1.0" encoding="bogus"?><Autodesk_Cache_File/>')
+    desc, refusal = parse_cache_descriptor(str(unknown_enc))
+    assert desc is None
+    assert refusal is not None
+    assert refusal["code"] == REFUSAL_MISSING_DESCRIPTOR
+
+    inf_tpf = tmp_path / "inf_tpf.xml"
+    inf_tpf.write_text(
+        '<?xml version="1.0"?><Autodesk_Cache_File>'
+        '<cacheType Type="OneFile" Format="mcc"/>'
+        '<time Range="250-1250"/>'
+        '<cacheTimePerFrame TimePerFrame="inf"/>'
+        "</Autodesk_Cache_File>",
+        encoding="utf-8",
+    )
+    desc2, refusal2 = parse_cache_descriptor(str(inf_tpf))
+    assert desc2 is None
+    assert refusal2 is not None
+    assert refusal2["code"] == REFUSAL_MISSING_DESCRIPTOR
+    assert "cacheTimePerFrame.TimePerFrame" in refusal2["details"]["missing_fields"]
+
+
+def test_standalone_mesh_cache_skips_ncloth_clock_refusal(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "geo", cache_type="OneFile", data_format="mcc", start_frame=1, end_frame=5)
+    (tmp_path / "geo.mcc").write_bytes(b"data")
+    cmds = _ReadOnlyFakeCmds(
+        existing={"pSphereShape1": "mesh", "cacheFile1": "cacheFile"},
+        history={"pSphereShape1": ["pSphereShape1", "cacheFile1"]},
+        attrs={
+            "cacheFile1.cachePath": str(tmp_path),
+            "cacheFile1.cacheName": "geo",
+            "cacheFile1.enable": True,
+        },
+        connections={},
+    )
+
+    report = inspect_ncache_playback(cmds, "pSphereShape1")
+    assert report["ok"] is True, report
+    assert report["sampling"]["clocks_applicable"] is False
+    assert report["sampling"]["clock_target"] is None
+    assert report["sampling"]["positions_changed"] is True
+
+
+def test_mesh_with_upstream_ncloth_resolves_and_checks_clocks(tmp_path: pathlib.Path) -> None:
+    _write_xml(tmp_path, "driven", cache_type="OneFile", data_format="mcc", start_frame=1, end_frame=5)
+    (tmp_path / "driven.mcc").write_bytes(b"data")
+    cmds = _ReadOnlyFakeCmds(
+        existing={
+            "clothOutMesh": "mesh",
+            "nClothShape1": "nCloth",
+            "nucleus1": "nucleus",
+            "cacheFile1": "cacheFile",
+        },
+        history={"clothOutMesh": ["clothOutMesh", "nClothShape1", "cacheFile1"]},
+        attrs={
+            "cacheFile1.cachePath": str(tmp_path),
+            "cacheFile1.cacheName": "driven",
+            "cacheFile1.enable": True,
+        },
+        connections={"nClothShape1.nextState": ["nucleus1"]},
+    )
+
+    report = inspect_ncache_playback(cmds, "clothOutMesh")
+    assert report["ok"] is True, report
+    assert report["sampling"]["clocks_applicable"] is True
+    assert report["sampling"]["clock_target"] == "nClothShape1"
+    assert report["sampling"]["cloth_advanced"] is True
+    assert report["sampling"]["solver_advanced"] is True

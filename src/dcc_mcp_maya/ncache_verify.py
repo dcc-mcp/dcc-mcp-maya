@@ -117,7 +117,7 @@ def parse_cache_descriptor(xml_path: str) -> Tuple[Optional[Dict[str, Any]], Opt
         )
     try:
         root = ET.fromstring(raw_bytes)
-    except (ET.ParseError, ValueError, UnicodeDecodeError) as exc:
+    except (ET.ParseError, ValueError, UnicodeDecodeError, LookupError) as exc:
         return None, _make_refusal(
             REFUSAL_MISSING_DESCRIPTOR,
             "Cache descriptor XML is malformed ({}): {}".format(path, exc),
@@ -150,7 +150,7 @@ def parse_cache_descriptor(xml_path: str) -> Tuple[Optional[Dict[str, Any]], Opt
         if raw_tpf is not None:
             try:
                 parsed_tpf = float(raw_tpf)
-                if parsed_tpf > 0:
+                if math.isfinite(parsed_tpf) and parsed_tpf > 0:
                     time_per_frame = parsed_tpf
             except ValueError:
                 time_per_frame = None
@@ -211,6 +211,26 @@ def parse_cache_descriptor(xml_path: str) -> Tuple[Optional[Dict[str, Any]], Opt
     return descriptor, None
 
 
+def _is_case_sensitive_dir(directory: str, sample_names: Sequence[str] = ()) -> bool:
+    """Detect whether ``directory`` treats differently cased names as distinct (read-only)."""
+    for name in sample_names:
+        swapped = name.swapcase()
+        if swapped == name:
+            continue
+        orig_path = os.path.join(directory, name)
+        swap_path = os.path.join(directory, swapped)
+        if not os.path.exists(orig_path):
+            continue
+        if not os.path.exists(swap_path):
+            return True
+        try:
+            if os.path.samefile(orig_path, swap_path):
+                return False
+        except OSError:
+            continue
+    return os.path.normcase("A") != os.path.normcase("a")
+
+
 def discover_cache_files(
     cache_dir: str,
     cache_name: str,
@@ -221,8 +241,8 @@ def discover_cache_files(
 
     Covers ``OneFile`` (``<name>.<ext>``) and ``OneFilePerFrame``
     (``<name>Frame<N>.<ext>``) across ``.mcc``, ``.mc``, and ``.mcx``.
-    Avoids prefix collisions such as ``hero`` matching ``heroine`` and preserves
-    case sensitivity via ``os.path.normcase``.
+    Avoids prefix collisions such as ``hero`` matching ``heroine`` and respects
+    actual filesystem case sensitivity (including case-insensitive macOS APFS).
     """
     result: Dict[str, Any] = {
         "directory": cache_dir,
@@ -237,7 +257,6 @@ def discover_cache_files(
     if not cache_dir or not cache_name or not os.path.isdir(cache_dir):
         return result
 
-    target_key = os.path.normcase(cache_name)
     allowed_exts = CACHE_DATA_EXTENSIONS
     if expected_format:
         fmt = expected_format.strip().lower().lstrip(".")
@@ -252,44 +271,51 @@ def discover_cache_files(
     exact_descriptor_found = False
 
     with os.scandir(cache_dir) as entries:
-        for entry in entries:
-            if not entry.is_file():
-                continue
-            stem, ext = os.path.splitext(entry.name)
-            ext_lower = ext.lower()
-            stem_key = os.path.normcase(stem)
-            if ext_lower == ".xml" and stem_key == target_key:
-                if stem == cache_name:
-                    result["descriptor_path"] = entry.path
-                    exact_descriptor_found = True
-                elif not exact_descriptor_found:
-                    result["descriptor_path"] = entry.path
-                continue
-            if ext_lower not in allowed_exts:
-                continue
-            is_one_file = stem_key == target_key
-            frame_match = _FRAME_SUFFIX_RE.match(stem)
-            is_per_frame = bool(frame_match and os.path.normcase(frame_match.group(1)) == target_key)
-            if layout == "OneFile":
-                is_per_frame = False
-            elif layout == "OneFilePerFrame":
-                is_one_file = False
-            if not is_one_file and not is_per_frame:
-                continue
-            data_files.append(entry.path)
-            fmt = ext_lower.lstrip(".")
-            if fmt not in formats_present:
-                formats_present.append(fmt)
-            try:
-                size = entry.stat().st_size
-            except OSError:
-                size = 0
-            if size > 0:
-                non_empty.append(entry.path)
-            else:
-                empty.append(entry.path)
-            if is_per_frame and frame_match is not None:
-                frame_numbers.append(int(frame_match.group(2)))
+        file_entries = [entry for entry in entries if entry.is_file()]
+
+    case_sensitive = _is_case_sensitive_dir(cache_dir, [entry.name for entry in file_entries])
+
+    def _name_key(val: str) -> str:
+        return val if case_sensitive else val.casefold()
+
+    target_key = _name_key(cache_name)
+
+    for entry in file_entries:
+        stem, ext = os.path.splitext(entry.name)
+        ext_lower = ext.lower()
+        stem_key = _name_key(stem)
+        if ext_lower == ".xml" and stem_key == target_key:
+            if stem == cache_name:
+                result["descriptor_path"] = entry.path
+                exact_descriptor_found = True
+            elif not exact_descriptor_found:
+                result["descriptor_path"] = entry.path
+            continue
+        if ext_lower not in allowed_exts:
+            continue
+        is_one_file = stem_key == target_key
+        frame_match = _FRAME_SUFFIX_RE.match(stem)
+        is_per_frame = bool(frame_match and _name_key(frame_match.group(1)) == target_key)
+        if layout == "OneFile":
+            is_per_frame = False
+        elif layout == "OneFilePerFrame":
+            is_one_file = False
+        if not is_one_file and not is_per_frame:
+            continue
+        data_files.append(entry.path)
+        fmt = ext_lower.lstrip(".")
+        if fmt not in formats_present:
+            formats_present.append(fmt)
+        try:
+            size = entry.stat().st_size
+        except OSError:
+            size = 0
+        if size > 0:
+            non_empty.append(entry.path)
+        else:
+            empty.append(entry.path)
+        if is_per_frame and frame_match is not None:
+            frame_numbers.append(int(frame_match.group(2)))
 
     result["data_files"] = sorted(data_files)
     result["non_empty_data_files"] = sorted(non_empty)
@@ -373,6 +399,46 @@ def inspect_attachment(
         "matched_node": matched_node,
         "matches_expected": matches_expected,
         "reason": reason,
+    }
+
+
+def _resolve_clock_target(cmds: Any, shape: str) -> Optional[str]:
+    """Return the ``nCloth`` node driving ``shape``, or ``None`` for standalone geometry."""
+    try:
+        if str(cmds.nodeType(shape)) == NCLOTH_NODE_TYPE:
+            return shape
+    except Exception:  # noqa: BLE001 - mock or unavailable nodeType
+        return None
+    try:
+        history = cmds.listHistory(shape) or []
+    except Exception:  # noqa: BLE001 - unavailable history
+        return None
+    for node in history:
+        node_str = str(node)
+        try:
+            if str(cmds.nodeType(node_str)) == NCLOTH_NODE_TYPE:
+                return node_str
+        except Exception:  # noqa: BLE001 - history may contain stale nodes
+            continue
+    return None
+
+
+def _scene_only_clocks(cmds: Any) -> Dict[str, Any]:
+    """Read-only clock report for standalone geometry caches without an nCloth driver."""
+    try:
+        scene_time: Optional[float] = float(cmds.currentTime(query=True))
+    except (RuntimeError, TypeError, ValueError):
+        scene_time = None
+    return {
+        "scene": scene_time,
+        "cloth": None,
+        "solver": None,
+        "solver_time": None,
+        "solvers": [],
+        "solver_count": 0,
+        "solver_missing": False,
+        "solver_ambiguous": False,
+        "clocks_applicable": False,
     }
 
 
@@ -729,7 +795,9 @@ def inspect_ncache_playback(
                         )
                     )
 
-    initial_clocks = inspect_clocks(cmds, shape)
+    clock_target = _resolve_clock_target(cmds, shape)
+    clocks_applicable = clock_target is not None
+    initial_clocks = inspect_clocks(cmds, clock_target) if clock_target is not None else _scene_only_clocks(cmds)
     original_time = initial_clocks.get("scene")
     frames = _resolve_sample_frames(sample_frames, descriptor, start_frame, end_frame, original_time)
     reader = position_reader or _default_position_reader
@@ -762,7 +830,9 @@ def inspect_ncache_playback(
         try:
             for frame in frames:
                 cmds.currentTime(frame, update=True)
-                sample_clock = inspect_clocks(cmds, shape)
+                sample_clock = (
+                    inspect_clocks(cmds, clock_target) if clock_target is not None else _scene_only_clocks(cmds)
+                )
                 sample_pos = reader(cmds, shape)
                 samples.append(
                     {
@@ -811,42 +881,43 @@ def inspect_ncache_playback(
     positions_changed = None if max_disp is None else (max_disp > position_epsilon)
 
     if scene_advanced:
-        stalled_targets: List[str] = []
-        if cloth_advanced is False:
-            stalled_targets.append("nCloth.currentTime")
-        if solver_advanced is False:
-            stalled_targets.append("nucleus.currentTime")
-        if stalled_targets:
-            refusals.append(
-                _make_refusal(
-                    REFUSAL_STALLED_CLOCK,
-                    "Scene time advanced but {} did not advance.".format(", ".join(stalled_targets)),
-                    stalled_targets=stalled_targets,
-                    scene_span=scene_span,
-                    cloth_span=cloth_span,
-                    solver_span=solver_span,
+        if clocks_applicable:
+            stalled_targets: List[str] = []
+            if cloth_advanced is False:
+                stalled_targets.append("nCloth.currentTime")
+            if solver_advanced is False:
+                stalled_targets.append("nucleus.currentTime")
+            if stalled_targets:
+                refusals.append(
+                    _make_refusal(
+                        REFUSAL_STALLED_CLOCK,
+                        "Scene time advanced but {} did not advance.".format(", ".join(stalled_targets)),
+                        stalled_targets=stalled_targets,
+                        scene_span=scene_span,
+                        cloth_span=cloth_span,
+                        solver_span=solver_span,
+                    )
                 )
-            )
-        unverified_targets: List[str] = []
-        if cloth_advanced is None:
-            unverified_targets.append("nCloth.currentTime")
-        if solver_advanced is None:
-            if any(s["clocks"].get("solver_ambiguous") for s in samples):
-                unverified_targets.append("nucleus.currentTime (ambiguous)")
-            elif any(s["clocks"].get("solver_missing") for s in samples):
-                unverified_targets.append("nucleus.currentTime (missing)")
-            else:
-                unverified_targets.append("nucleus.currentTime")
-        if unverified_targets:
-            refusals.append(
-                _make_refusal(
-                    REFUSAL_UNVERIFIED_CLOCK,
-                    "Scene time advanced but {} could not be verified.".format(", ".join(unverified_targets)),
-                    unverified_targets=unverified_targets,
-                    solver_missing=bool(initial_clocks.get("solver_missing")),
-                    solver_ambiguous=bool(initial_clocks.get("solver_ambiguous")),
+            unverified_targets: List[str] = []
+            if cloth_advanced is None:
+                unverified_targets.append("nCloth.currentTime")
+            if solver_advanced is None:
+                if any(s["clocks"].get("solver_ambiguous") for s in samples):
+                    unverified_targets.append("nucleus.currentTime (ambiguous)")
+                elif any(s["clocks"].get("solver_missing") for s in samples):
+                    unverified_targets.append("nucleus.currentTime (missing)")
+                else:
+                    unverified_targets.append("nucleus.currentTime")
+            if unverified_targets:
+                refusals.append(
+                    _make_refusal(
+                        REFUSAL_UNVERIFIED_CLOCK,
+                        "Scene time advanced but {} could not be verified.".format(", ".join(unverified_targets)),
+                        unverified_targets=unverified_targets,
+                        solver_missing=bool(initial_clocks.get("solver_missing")),
+                        solver_ambiguous=bool(initial_clocks.get("solver_ambiguous")),
+                    )
                 )
-            )
         if positions_changed is False:
             refusals.append(
                 _make_refusal(
@@ -872,6 +943,8 @@ def inspect_ncache_playback(
         "original_time": original_time,
         "restored_time": restored_time,
         "time_restored": time_restored,
+        "clocks_applicable": clocks_applicable,
+        "clock_target": clock_target,
         "scene_advanced": scene_advanced,
         "cloth_advanced": cloth_advanced,
         "solver_advanced": solver_advanced,
