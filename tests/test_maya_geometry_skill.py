@@ -349,6 +349,32 @@ def test_import_fbx_disables_maya_import_prompts(tmp_path):
     assert kwargs["prompt"] is False
 
 
+@pytest.mark.parametrize("merge", [False, True])
+def test_import_fbx_uses_only_namespace_flags(tmp_path, merge):
+    fbx_path = tmp_path / "asset.fbx"
+    fbx_path.write_bytes(b"FBX-bytes")
+    cmds = MagicMock()
+    cmds.pluginInfo.return_value = True
+    cmds.ls.side_effect = [[], ["|asset:mesh"]]
+    cmds.objectType.return_value = "transform"
+
+    result = load_and_call_with_mel(
+        "maya-geometry/scripts/import_fbx.py",
+        cmds,
+        MagicMock(),
+        "main",
+        path=str(fbx_path),
+        namespace="asset",
+        merge_namespaces=merge,
+    )
+
+    assert result["success"] is True, result
+    kwargs = cmds.file.call_args[1]
+    assert kwargs["namespace"] == "asset"
+    assert kwargs["mergeNamespacesOnClash"] is merge
+    assert "renamingPrefix" not in kwargs
+
+
 def test_import_fbx_rejects_missing_path(tmp_path):
     cmds = MagicMock()
     mel = MagicMock()

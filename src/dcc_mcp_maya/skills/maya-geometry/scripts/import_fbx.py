@@ -151,8 +151,6 @@ def import_fbx(  # noqa: PLR0913 — public skill contract
         }
         if namespace:
             import_kwargs["namespace"] = namespace
-            if not merge_namespaces:
-                import_kwargs["renamingPrefix"] = namespace
             import_kwargs["mergeNamespacesOnClash"] = bool(merge_namespaces)
 
         try:
