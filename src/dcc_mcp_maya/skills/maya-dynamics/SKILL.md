@@ -101,6 +101,7 @@ never the field node.
 - `create_nucleus` - Create a standalone Nucleus solver node
 - `create_rigid_constraint` - Constrain classic rigid bodies (nail, pin, hinge, spring, barrier)
 - `delete_ncache` - Detach and delete cacheFile nodes, optionally deleting the files
+- `inspect_ncache_playback` - Read-only inspection of nCache descriptor/range, explicit attachment, clocks, and sampled output changes
 - `list_dynamics` - List rigid bodies, dynamic fields, and rigid constraints
 - `make_rigid_body` - Add active or passive rigid bodies to scene objects
 - `set_field_properties` - Edit attributes on existing dynamic field nodes

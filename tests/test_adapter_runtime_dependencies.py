@@ -39,7 +39,7 @@ STDLIB_MODULES = set(
     "contextlib copy csv ctypes dataclasses datetime difflib email faulthandler functools "
     "glob hashlib importlib inspect io itertools json keyword logging math numbers os pathlib queue re "
     "runpy shutil signal socket stat statistics struct subprocess sys tempfile threading "
-    "time traceback types typing urllib uuid weakref webbrowser zipfile zlib".split()
+    "time traceback types typing urllib uuid weakref webbrowser xml zipfile zlib".split()
 )
 
 # (source, function, exact import) -> justification. No blanket optional-module allowlist.
