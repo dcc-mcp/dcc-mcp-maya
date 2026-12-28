@@ -31,8 +31,9 @@ groups:
   tools:
   - create_rigid_constraint
 - name: cache
-  description: Write and remove geometry / nCache files for simulated output
+  description: Write, inspect, and remove geometry / nCache files for simulated output
   default_active: false
   tools:
   - create_ncache
   - delete_ncache
+  - inspect_ncache_playback
