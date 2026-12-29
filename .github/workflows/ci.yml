@@ -12,6 +12,8 @@ jobs:
   test:
     name: Test (Python ${{ matrix.python-version }} / ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     env:
       DCC_MCP_DISABLE_JOB_PERSISTENCE: "1"
       DCC_MCP_MAYA_JOB_STORAGE: ""
@@ -41,6 +43,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Verify macOS runner architecture
         if: runner.os == 'macOS'
@@ -132,6 +136,8 @@ jobs:
   test-mayapy-py37:
     name: Test (mayapy / Maya 2022 / Python 3.7)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     container:
       image: tahv/mayapy:2022
     env:
@@ -144,6 +150,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify mayapy (Python 3.7)
         run: |
@@ -262,8 +269,12 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
@@ -284,6 +295,7 @@ jobs:
           repository: dcc-mcp/dcc-mcp-agent-plugins
           ref: 249a5d800632db7fe94e8963e6c19c74756cb22f
           path: .agent-plugins
+          persist-credentials: false
 
       - name: Check Agent quickstart
         run: >-
@@ -295,8 +307,12 @@ jobs:
   lint-skills:
     name: Lint Skills
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
@@ -385,6 +401,8 @@ jobs:
   cli-smoke:
     name: dccmcp Service Smoke
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       DCC_MCP_ALLOW_AMBIENT_PYTHON: "1"
       DCC_MCP_CLI_NO_AUTO_GATEWAY: "true"
@@ -395,6 +413,8 @@ jobs:
       DCC_MCP_BASE_URL: "http://127.0.0.1:18765"
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
