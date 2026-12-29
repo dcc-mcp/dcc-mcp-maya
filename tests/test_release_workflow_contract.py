@@ -149,3 +149,24 @@ def test_release_build_job_checks_dist_matches_the_tag(release):
     # The version must be anchored at a filename boundary: a bare prefix lets
     # "0.9.2" accept "dcc_mcp_maya-0.9.28-py3-none-any.whl".
     assert 'dcc_mcp_maya-%s-" % version' in script and 'dcc_mcp_maya-%s." % version' in script
+
+
+def test_release_supports_safe_mod_only_backfill(release):
+    """Backfilling .mod ZIPs must not touch published PyPI or wheel assets."""
+    inputs = release[True]["workflow_dispatch"]["inputs"]
+    assert inputs["mod_only"]["type"] == "boolean"
+    assert inputs["mod_only"]["default"] is False
+    for job_name in ("build", "publish", "attach-release-assets"):
+        assert "inputs.mod_only != true" in str(release["jobs"][job_name]["if"])
+    publish_steps = release["jobs"]["publish"]["steps"]
+    pypi_step = next(s for s in publish_steps if "gh-action-pypi-publish" in str(s.get("uses", "")))
+    assert pypi_step["with"]["skip-existing"] is True
+
+
+def test_release_macos_mod_runner_matches_ci(ci, release):
+    """Use the same macOS arm64 runner label as ci.yml for build-mod."""
+    include = release["jobs"]["build-mod"]["strategy"]["matrix"]["include"]
+    macos_entry = next(entry for entry in include if entry["platform"] == "macos")
+    ci_os = str(ci["jobs"]["test"]["strategy"]["matrix"]["os"])
+    assert macos_entry["runs-on"] == "macos-26"
+    assert macos_entry["runs-on"] in ci_os
