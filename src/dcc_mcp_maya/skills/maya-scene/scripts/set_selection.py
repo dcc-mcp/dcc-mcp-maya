@@ -11,7 +11,7 @@ from typing import Any, List, Optional
 # Import local modules
 from dcc_mcp_core.skill import skill_entry, skill_error, skill_exception, skill_success
 
-from dcc_mcp_maya._scene_context_values import validate_node_name
+from dcc_mcp_maya._scene_context_values import _IDENTIFIER, validate_node_name
 
 # Explicit null must not silently opt the caller into unguarded selection.
 _UNSET = object()
@@ -29,6 +29,13 @@ def _scene_path(value: Any) -> Optional[PurePath]:
     return path
 
 
+def _is_literal_dag_path(value: Any) -> bool:
+    """Validate literal DAG path syntax without the caller input-length cap."""
+    if not isinstance(value, str) or not value.startswith("|"):
+        return False
+    return all(_IDENTIFIER.fullmatch(token) for item in value[1:].split("|") for token in item.split(":"))
+
+
 def _unique_transform(cmds, name: str) -> Optional[str]:
     # A short name must identify one DAG path, even for an instanced node.
     full = name.startswith("|")
@@ -36,7 +43,7 @@ def _unique_transform(cmds, name: str) -> Optional[str]:
     if len(matches) != 1:
         return None
     path = matches[0]
-    if validate_node_name(path) or not path.startswith("|"):
+    if not _is_literal_dag_path(path):
         return None
     if name != (path if full else path.rsplit("|", 1)[-1]):
         return None

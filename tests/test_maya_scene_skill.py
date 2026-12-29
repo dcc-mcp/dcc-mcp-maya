@@ -394,6 +394,42 @@ def test_set_selection_never_restores_into_another_scene(selection_cmds):
     cmds.select.assert_called_once()
 
 
+def test_set_selection_allows_long_resolved_path_for_short_name(selection_cmds):
+    cmds = selection_cmds
+    target = "|" + "|".join(f"grp_{i:02d}_ancestor" for i in range(42)) + "|hero"
+    assert len(target) > 512
+    cmds.ls.side_effect = [[target], ["|previous"], [target]]
+
+    result = load_and_call(_SELECTION, cmds, objects=["hero"], expected_scene_file="C:/show/shot.ma")
+
+    assert result["success"] is True, result
+    assert result["context"]["selection"] == [target]
+    cmds.select.assert_called_once_with([target], replace=True, noExpand=True)
+
+
+def test_set_selection_still_rejects_overlong_caller_input(selection_cmds):
+    overlong = "|" + "|".join(f"grp_{i:02d}_ancestor" for i in range(42)) + "|hero"
+    assert len(overlong) > 512
+
+    result = load_and_call(_SELECTION, selection_cmds, objects=[overlong], expected_scene_file="C:/show/shot.ma")
+
+    assert result["success"] is False
+    assert result["error"] == "invalid_selection"
+    selection_cmds.ls.assert_not_called()
+    selection_cmds.select.assert_not_called()
+
+
+@pytest.mark.parametrize("bad_path", ["|grp|bad;name", "|grp||hero", "grp|hero", "|"])
+def test_set_selection_rejects_invalid_resolved_dag_path(selection_cmds, bad_path):
+    selection_cmds.ls.return_value = [bad_path]
+
+    result = load_and_call(_SELECTION, selection_cmds, objects=["hero"], expected_scene_file="C:/show/shot.ma")
+
+    assert result["success"] is False
+    assert result["error"] == "target_not_unique"
+    selection_cmds.select.assert_not_called()
+
+
 def test_set_selection_advertises_an_optional_guard_in_core():
     from dcc_mcp_core import parse_skill_md
 
