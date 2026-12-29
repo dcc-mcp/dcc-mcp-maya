@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
 
-from conftest import load_and_call
+import pytest
+from conftest import SKILLS_ROOT, load_and_call
+
+_SELECTION = "maya-scene/scripts/set_selection.py"
 
 
 def _scene_node_summary_mock(cmds: MagicMock, long_name: str = "|shotCam", uuid: str = "uuid-shotCam") -> None:
@@ -253,3 +258,149 @@ def test_select_by_type_clears_with_an_empty_selection_when_no_nodes_match():
 
     assert result["success"] is True, result
     cmds.select.assert_called_once_with([], clear=True)
+
+
+@pytest.fixture
+def selection_cmds():
+    cmds = MagicMock()
+    cmds.file.return_value = "C:/show/shot.ma"
+    cmds.namespace.return_value = False
+    cmds.nodeType.return_value = "transform"
+    return cmds
+
+
+def test_set_selection_without_guard_keeps_legacy_multi_selection():
+    cmds = MagicMock()
+    objects = ["hero", "prop*"]
+    result = load_and_call(_SELECTION, cmds, objects=objects)
+
+    assert result["success"] is True
+    assert result["context"]["selection"] == objects
+    cmds.select.assert_called_once_with(objects, replace=True)
+    cmds.file.assert_not_called()
+
+
+def test_set_selection_guard_refuses_a_worker_before_any_maya_call():
+    cmds = MagicMock()
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        result = worker.submit(load_and_call, _SELECTION, cmds, objects=["hero"], expected_scene_file="/a.ma").result()
+    assert result["success"] is False
+    assert not cmds.mock_calls
+
+
+@pytest.mark.parametrize(
+    "current, expected",
+    [
+        ("C:/other/shot.ma", "C:/show/shot.ma"),
+        ("", "C:/show/shot.ma"),
+        ("shot.ma", "shot.ma"),
+        ("C:/show/shot.ma", "C:shot.ma"),
+        ("C:/show/shot.ma", None),
+        ("C:/show/shot.ma", ""),
+        ("C:/show/shot.ma", "C:/show/shot.ma\0"),
+    ],
+)
+def test_set_selection_checks_the_absolute_scene_before_lookup(current, expected):
+    cmds = MagicMock()
+    cmds.file.return_value = current
+
+    result = load_and_call(_SELECTION, cmds, objects=["hero"], expected_scene_file=expected)
+
+    assert result["success"] is False
+    assert result["error"] == "scene_mismatch"
+    cmds.ls.assert_not_called()
+    cmds.select.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "objects",
+    [[], ["hero", "hero"], ["hero", "prop"], "hero", [None]]
+    + [[name] for name in ("a*", "a?", "::a", "a.tx", "a.vtx[0]", "g|a", "|g||a", r"a\*", "a\n", "a;foo")],
+)
+def test_set_selection_rejects_non_literal_or_multiple_targets_before_lookup(selection_cmds, objects):
+    result = load_and_call(_SELECTION, selection_cmds, objects=objects, expected_scene_file="C:/show/shot.ma")
+    assert result["success"] is False
+    selection_cmds.ls.assert_not_called()
+    selection_cmds.select.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "name, matches, kind",
+    [
+        ("hero", [], "transform"),
+        ("hero", ["|a|hero", "|b|hero"], "transform"),
+        ("hero", ["|group|ns:hero"], "transform"),
+        ("|a|hero", ["|b|hero"], "transform"),
+        ("hero", ["|hero"], "mesh"),
+        ("hero", ["|hero"], "objectSet"),
+    ],
+)
+def test_set_selection_requires_one_matching_transform(selection_cmds, name, matches, kind):
+    selection_cmds.ls.return_value = matches
+    selection_cmds.nodeType.return_value = kind
+    result = load_and_call(_SELECTION, selection_cmds, objects=[name], expected_scene_file="C:/show/shot.ma")
+    assert result["success"] is False
+    selection_cmds.select.assert_not_called()
+
+
+def test_set_selection_stops_when_scene_changes_before_the_write(selection_cmds):
+    cmds = selection_cmds
+    cmds.file.side_effect = ["C:/show/shot.ma", "C:/other/shot.ma"]
+    cmds.ls.side_effect = [["|hero"], [], ["|hero"]]
+    result = load_and_call(_SELECTION, cmds, objects=["hero"], expected_scene_file="C:/show/shot.ma")
+    assert result["success"] is False
+    cmds.select.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["rig:face:eye", "|group|rig:face:eye"])
+def test_set_selection_returns_only_the_verified_transform_path(selection_cmds, name):
+    cmds = selection_cmds
+    target = "|group|rig:face:eye"
+    cmds.ls.side_effect = [[target], ["|previous"], [target]]
+
+    result = load_and_call(_SELECTION, cmds, objects=[name], expected_scene_file=r"c:\show\shot.ma")
+
+    assert result["success"] is True, result
+    assert result["context"]["selection"] == [target]
+    assert result["context"]["scene_file"] == "C:/show/shot.ma"
+    assert result["postcondition"]["verified"] is True
+    assert cmds.ls.call_args_list[0][1]["allPaths"] is (not name.startswith("|"))
+    cmds.select.assert_called_once_with([target], replace=True, noExpand=True)
+    cmds.ls.assert_called_with(selection=True, long=True)
+
+
+@pytest.mark.parametrize("readback", [["|other|hero"], ["|hero", "|extra"], [], RuntimeError("read failed")])
+def test_set_selection_restores_the_previous_selection_on_failed_readback(selection_cmds, readback):
+    cmds = selection_cmds
+    cmds.file.return_value = "/shots/scene.ma"
+    previous = ["|original.vtx[3]"]
+    cmds.ls.side_effect = [["|hero"], previous, readback, previous]
+
+    result = load_and_call(_SELECTION, cmds, objects=["hero"], expected_scene_file="/shots/scene.ma")
+
+    assert result["success"] is False
+    assert result["error"] == "selection_unverified"
+    assert result["context"]["rollback_verified"] is True
+    cmds.select.assert_called_with(previous, replace=True, noExpand=True)
+
+
+def test_set_selection_never_restores_into_another_scene(selection_cmds):
+    cmds = selection_cmds
+    cmds.ls.side_effect = [["|hero"], ["|previous"], ["|hero"]]
+    cmds.select.side_effect = lambda *args, **kwargs: setattr(cmds.file, "return_value", "C:/other/shot.ma")
+    result = load_and_call(_SELECTION, cmds, objects=["hero"], expected_scene_file="C:/show/shot.ma")
+    assert result["success"] is False
+    assert result["context"]["rollback_attempted"] is False
+    cmds.select.assert_called_once()
+
+
+def test_set_selection_advertises_an_optional_guard_in_core():
+    from dcc_mcp_core import parse_skill_md
+
+    meta = parse_skill_md(str(SKILLS_ROOT / "maya-scene"))
+    tool = next(item for item in meta.tools if item.name == "set_selection")
+    schema = json.loads(tool.input_schema)
+    assert tool.execution == "sync" and tool.enforce_thread_affinity
+    assert schema["required"] == ["objects"]
+    assert schema["properties"]["expected_scene_file"]["type"] == "string"
+    assert "expected_scene_file" in tool.description

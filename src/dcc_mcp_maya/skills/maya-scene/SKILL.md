@@ -56,7 +56,7 @@ cameras, create/edit cameras, set frame rate, etc.
 - `get_scene_context` — Return bounded scene evidence for one exact node or a single selection
 - `get_model_views` — Read one bounded mesh for off-thread geometry projections. Only an explicit include_viewport request also captures the current model panel
 - `get_session_info` — Return Maya version, scene path, and basic stats
-- `set_selection` — Set the active Maya selection
+- `set_selection` — Replace the selection. Pass `expected_scene_file` to verify the scene and select a single exact transform.
 - `group_objects` — Group a list of objects under a new group node
 - `parent_object` — Set or clear the parent of an object
 - `select_by_type` — Select all objects of a given Maya type
@@ -73,3 +73,22 @@ cameras, create/edit cameras, set frame rate, etc.
 - `look_through_camera` — Switch a model panel to a camera
 - `create_locator` — Create a Maya locator node
 - `find_by_pattern` — Find nodes by Maya wildcard pattern
+
+## Guarded selection
+
+For a Desktop object link, keep the original absolute scene path and Maya
+instance. Use `maya_scene__set_selection` with both `expected_scene_file` and
+one literal name such as `rig:eye` or a full path such as `|actor|rig:eye`.
+Omitting the guard preserves the existing multi-object selection behavior.
+
+Find the exact action on the intended instance. Search results can omit
+schemas. Describe the returned slug with `include_schema: true` and require
+a string `expected_scene_file` property in its input schema. If the group
+is inactive, activate `scene-management` on that instance and describe it
+again. If the instance, schema or activation cannot be confirmed, stop.
+Never retry an object link with the guard omitted.
+
+Require `success` and `postcondition.verified` to be true. Check
+`context.scene_file` and the single full path in `context.selection`.
+On a failed readback, inspect `context.rollback_verified` before assuming
+the original selection survived.
