@@ -9,6 +9,11 @@ on:
         description: "Tag name for manual build-mod (e.g. v0.2.4). Leave empty to only run release-please."
         required: false
         default: ""
+      mod_only:
+        description: "Only build and attach .mod module ZIPs for tag_name (skip build, PyPI publish, and wheel upload)."
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ inputs.tag_name && format('-{0}', inputs.tag_name) || '' }}
@@ -43,7 +48,7 @@ jobs:
   # ── Build wheel — only when release-please creates a release ───────────────
   build:
     needs: [release-please]
-    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '' && inputs.mod_only != true)
     runs-on: ubuntu-latest
     env:
       # dcc-mcp-core 0.20.x gives every server created inside ONE process the
@@ -155,7 +160,7 @@ jobs:
     # A manual re-run (workflow_dispatch with tag_name) must be able to publish,
     # otherwise a release whose `build` job failed can never be back-filled to
     # PyPI — v0.9.27/v0.9.28 were stuck exactly there.
-    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '' && inputs.mod_only != true)
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -178,6 +183,7 @@ jobs:
         with:
           verbose: true
           print-hash: true
+          skip-existing: true
 
   # ── Build Maya .mod module ZIPs ──────────────────────────────────────────────
   build-mod:
@@ -191,9 +197,9 @@ jobs:
           - platform: linux
             runs-on: ubuntu-latest
           # Sealed module verification imports the native macOS dcc_mcp_core._core
-          # extension, so the macOS release leg runs on pinned macos-15.
+          # extension, so the macOS release leg runs on macos-26 (arm64), matching ci.yml.
           - platform: macos
-            runs-on: macos-15
+            runs-on: macos-26
     runs-on: ${{ matrix.runs-on }}
     steps:
       # Same backfill rule as the build job: the .mod ZIPs must be assembled
@@ -243,7 +249,7 @@ jobs:
   # ── Attach wheels to GitHub Release ─────────────────────────────────────────
   attach-release-assets:
     needs: [release-please, publish]
-    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '' && inputs.mod_only != true)
     runs-on: ubuntu-latest
     permissions:
       contents: write
