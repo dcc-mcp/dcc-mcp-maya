@@ -176,6 +176,7 @@ def test_release_macos_mod_runner_matches_ci_with_dispatch_fallback(ci, release)
     assert runner_input["type"] == "choice"
     assert runner_input["default"] == "macos-26"
     assert "macos-15-intel" in runner_input["options"]
+    assert "macos-14" not in runner_input["options"]
 
     include = release["jobs"]["build-mod"]["strategy"]["matrix"]["include"]
     macos_entry = next(entry for entry in include if entry["platform"] == "macos")
