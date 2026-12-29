@@ -14,6 +14,17 @@ on:
         type: boolean
         required: false
         default: false
+      macos_runner:
+        description: "macOS runner label for the build-mod macos leg (override if macos-26 is capacity-constrained)."
+        type: choice
+        options:
+          - macos-26
+          - macos-15-intel
+          - macos-15
+          - macos-14
+          - macos-latest
+        required: false
+        default: macos-26
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ inputs.tag_name && format('-{0}', inputs.tag_name) || '' }}
@@ -197,9 +208,10 @@ jobs:
           - platform: linux
             runs-on: ubuntu-latest
           # Sealed module verification imports the native macOS dcc_mcp_core._core
-          # extension, so the macOS release leg runs on macos-26 (arm64), matching ci.yml.
+          # extension. The wheel is universal2 (arm64 + x86_64), so macos-26 matches
+          # ci.yml by default while workflow_dispatch can override macos_runner.
           - platform: macos
-            runs-on: macos-26
+            runs-on: ${{ inputs.macos_runner || 'macos-26' }}
     runs-on: ${{ matrix.runs-on }}
     steps:
       # Same backfill rule as the build job: the .mod ZIPs must be assembled
@@ -291,18 +303,18 @@ jobs:
           tag_name: ${{ needs.release-please.outputs.tag_name || inputs.tag_name }}
           files: mod-artifacts/**/*.zip
 
-  # ── Alarm — a release without wheel/sdist is NOT a shipped release ─────────
+  # ── Alarm — a release without wheel/sdist and all 6 .mod ZIPs is incomplete ─
   verify-release-assets:
-    needs: [release-please, publish, attach-release-assets]
-    # `always()` so the alarm also fires when `publish`/`attach-release-assets`
-    # were skipped — that is precisely the v0.9.27/v0.9.28 failure mode.
+    needs: [release-please, publish, attach-release-assets, attach-mod-release]
+    # `always()` so the alarm also fires when `publish`, `attach-release-assets`,
+    # or `attach-mod-release` were skipped or failed.
     if: always() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read  # read-only: this job only inspects release assets
 
     steps:
-      - name: Assert the release carries a wheel and an sdist
+      - name: Assert the release carries wheel, sdist, and all 6 .mod ZIPs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ needs.release-please.outputs.tag_name || inputs.tag_name }}
@@ -311,6 +323,9 @@ jobs:
           assets="$(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | join("\n")')"
           echo "Assets on $TAG_NAME:"
           echo "$assets"
+
+          version="${TAG_NAME#v}"
+          version="${version#V}"
 
           missing=0
           if ! echo "$assets" | grep -q '\.whl$'; then
@@ -322,8 +337,18 @@ jobs:
             missing=1
           fi
 
+          for platform in win64 linux macos; do
+            for suffix in "" "-pipeline"; do
+              expected="dcc-mcp-maya-${version}-${platform}${suffix}.zip"
+              if ! echo "$assets" | grep -Fxq "$expected"; then
+                echo "::error::$TAG_NAME is missing required module archive: $expected"
+                missing=1
+              fi
+            done
+          done
+
           if [ "$missing" -ne 0 ]; then
-            echo "::error::Release $TAG_NAME shipped without wheel/sdist - pip install -U dcc-mcp-maya will not pick it up. See the build and publish jobs above."
+            echo "::error::Release $TAG_NAME is incomplete (expected wheel, sdist, and 6 .mod ZIPs). See the build, publish, and build-mod jobs above."
             exit 1
           fi
-          echo "OK: $TAG_NAME carries a wheel and an sdist"
+          echo "OK: $TAG_NAME carries wheel, sdist, and all 6 .mod ZIPs"
