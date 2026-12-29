@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.9.54](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.53...v0.9.54) (2026-12-29)
+
+
+### Features
+
+* **maya-dynamics:** add read-only nCache descriptor, attachment, and clock inspection ([#680](https://github.com/dcc-mcp/dcc-mcp-maya/issues/680)) ([6905407](https://github.com/dcc-mcp/dcc-mcp-maya/commit/69054076d3f4de6b1d09051462d68f52be2dd44b))
+* **maya-geometry:** add typed export_usd tool ([#671](https://github.com/dcc-mcp/dcc-mcp-maya/issues/671)) ([b1fef9c](https://github.com/dcc-mcp/dcc-mcp-maya/commit/b1fef9c5872ff38f7a6220777dac8a830a0f8548))
+
+
+### Bug Fixes
+
+* avoid conflicting namespace and prefix flags in Maya FBX imports ([3bf1094](https://github.com/dcc-mcp/dcc-mcp-maya/commit/3bf10949f4718335c09a25d8f10618d16c9ae3e0))
+* avoid conflicting namespace and prefix flags in Maya FBX imports ([71adc08](https://github.com/dcc-mcp/dcc-mcp-maya/commit/71adc08b2853d85c015f3ad784657b967ceeb606))
+* create passive Nucleus colliders on hosts without cmds.nRigid ([4888f70](https://github.com/dcc-mcp/dcc-mcp-maya/commit/4888f70a451dcfbbcb589baa3f562f7986deae4a))
+* map Nucleus substeps to the native subSteps plug ([150f84a](https://github.com/dcc-mcp/dcc-mcp-maya/commit/150f84a24ec1fede7a3698506448633b9c4c8938))
+* **maya:** report nCloth and solver clocks and verify scoped DG restoration ([539244f](https://github.com/dcc-mcp/dcc-mcp-maya/commit/539244fcb5095ab6531e43b8069bfef0a77dccdf))
+* **maya:** write nCloth cache data and scope optional DG evaluation ([00bd9bf](https://github.com/dcc-mcp/dcc-mcp-maya/commit/00bd9bf1466528a84c8cc280b6a4a976cf9208ea))
+* reject empty or stale nCache write receipts ([58b9f61](https://github.com/dcc-mcp/dcc-mcp-maya/commit/58b9f61c638342ce76bfeac75af406118f1c51cf))
+* use the native passive collider command when Maya lacks cmds.nRigid ([bb42fcf](https://github.com/dcc-mcp/dcc-mcp-maya/commit/bb42fcf1ea5ffb940974b98b57f2c191dda56651))
+* write nCloth caches and optionally evaluate in DG mode ([efbd7e3](https://github.com/dcc-mcp/dcc-mcp-maya/commit/efbd7e3fb1d735ac7f37f354c35812cddaf1d5ff))
+
+
+### Documentation
+
+* refresh the generated DCC Buddy host matrix pointer ([#669](https://github.com/dcc-mcp/dcc-mcp-maya/issues/669)) ([345beb1](https://github.com/dcc-mcp/dcc-mcp-maya/commit/345beb140f25b973a19afab25d3e3b1dcc83dcc8))
+
 ## [0.9.53](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.52...v0.9.53) (2026-12-24)
 
 
