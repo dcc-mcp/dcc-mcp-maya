@@ -103,14 +103,20 @@ def test_release_verifies_dist_artifacts_before_publishing(release):
 
 
 def test_release_has_a_post_attach_asset_verification_job(release):
-    """Post-release check catches "release is green but nothing was published"."""
+    """Post-release check catches incomplete wheel/sdist or .mod ZIP releases."""
     job = release["jobs"].get("verify-release-assets")
     assert job, "release.yml must define a verify-release-assets job"
     assert "attach-release-assets" in job["needs"]
-    # The step shells out to ``grep -E``, so asset patterns carry escapes.
+    assert "attach-mod-release" in job["needs"]
+    assert "always()" in str(job["if"])
+    # The step shells out to ``grep``, so asset patterns carry escapes.
     commands = _runs(job["steps"]).replace("\\", "")
     assert "gh release view" in commands
     assert ".whl" in commands and ".tar.gz" in commands
+    for platform in ("win64", "linux", "macos"):
+        assert platform in commands
+    assert "-pipeline" in commands
+    assert "dcc-mcp-maya-${version}-${platform}${suffix}.zip" in commands
 
 
 @pytest.mark.parametrize("job_name", ["build", "build-mod"])
@@ -163,10 +169,17 @@ def test_release_supports_safe_mod_only_backfill(release):
     assert pypi_step["with"]["skip-existing"] is True
 
 
-def test_release_macos_mod_runner_matches_ci(ci, release):
-    """Use the same macOS arm64 runner label as ci.yml for build-mod."""
+def test_release_macos_mod_runner_matches_ci_with_dispatch_fallback(ci, release):
+    """Default to ci.yml's macOS runner while allowing workflow_dispatch override."""
+    inputs = release[True]["workflow_dispatch"]["inputs"]
+    runner_input = inputs["macos_runner"]
+    assert runner_input["type"] == "choice"
+    assert runner_input["default"] == "macos-26"
+    assert "macos-15-intel" in runner_input["options"]
+    assert "macos-14" not in runner_input["options"]
+
     include = release["jobs"]["build-mod"]["strategy"]["matrix"]["include"]
     macos_entry = next(entry for entry in include if entry["platform"] == "macos")
     ci_os = str(ci["jobs"]["test"]["strategy"]["matrix"]["os"])
-    assert macos_entry["runs-on"] == "macos-26"
-    assert macos_entry["runs-on"] in ci_os
+    assert macos_entry["runs-on"] == "${{ inputs.macos_runner || 'macos-26' }}"
+    assert runner_input["default"] in ci_os
