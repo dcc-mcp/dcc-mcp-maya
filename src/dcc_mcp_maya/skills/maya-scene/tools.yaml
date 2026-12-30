@@ -537,7 +537,8 @@ tools:
       orthographic_width:
         type: number
 - name: set_selection
-  description: Set the active Maya selection
+  description: Set the active Maya selection. With expected_scene_file, select one exact
+    transform in that saved scene and verify its full DAG path by readback.
   execution: sync
   affinity: main
   annotations:
@@ -553,6 +554,20 @@ tools:
         items:
           type: string
         minItems: 1
+      expected_scene_file:
+        type: string
+        minLength: 1
+        description: Absolute scene path. Requires one unique transform name or full
+          DAG path. Namespaces are allowed. Patterns, sets and components are rejected.
+    if:
+      required: [expected_scene_file]
+    then:
+      properties:
+        objects:
+          maxItems: 1
+          items:
+            minLength: 1
+            maxLength: 512
 - name: set_visibility
   execution: sync
   affinity: main

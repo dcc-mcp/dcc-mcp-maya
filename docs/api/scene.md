@@ -120,13 +120,50 @@ Return the current selection.
 
 ## `maya_scene__set_selection`
 
-Set the active selection.
+Replace the active selection. Omitting `expected_scene_file` keeps the original
+multi-object behavior and returns the requested names without verification.
 
 ### Parameters
 
 | Name | Type | Description |
 |------|------|-------------|
 | `objects` | list[str] | Object names to select |
+| `expected_scene_file` | string, optional | Absolute path of the saved scene associated with the target. Supplying it requires one exact transform. |
+
+### Selecting a linked object
+
+```json
+{
+  "objects": ["|actor|rig:face:eye"],
+  "expected_scene_file": "C:/show/shot.ma"
+}
+```
+
+The guard compares Maya's current scene name with the supplied path on the
+main thread. Windows drive and UNC paths allow slash and case differences.
+POSIX paths are case sensitive. The check does not read files or resolve
+links. An unnamed scene, a relative path or an explicit null fails.
+
+Use one unique transform name (including its namespaces) or a full DAG path
+beginning with `|`. Partial paths, patterns, escapes, attributes, components,
+sets and relative namespace lookup are rejected before selection changes.
+Use the full path to disambiguate repeated leaf names.
+
+### Guarded result
+
+The same invocation selects without set expansion and reads back the active
+selection. A verified result has `success: true`, `postcondition.verified: true`,
+`context.scene_file`, `context.count: 1` and the full DAG path in
+`context.selection[0]`. A failed write or readback returns
+`error: "selection_unverified"` with `context.rollback_attempted` and
+`context.rollback_verified`. Restoration is attempted only while the original
+scene path and namespace mode still match.
+
+For Gateway clients, use search to locate the exact action and describe that
+slug with `include_schema: true` for the same instance. Require an enabled
+tool whose input schema declares `properties.expected_scene_file.type` as
+`string`. Repeat discovery on instance or catalog changes. A missing schema,
+a matching name alone or a legacy success response gives no verified selection.
 
 ---
 
