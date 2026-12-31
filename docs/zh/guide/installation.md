@@ -6,7 +6,7 @@
   `mayapy` standalone E2E，以及与原生 MCP bridge 的 GUI 共存；见
   [Maya 2027 原生 MCP](./maya-2027-native-mcp.md)）
 - **Python**：3.7 – 3.12（Maya 内嵌）
-- **dcc-mcp-core**：`dcc-mcp-core>=0.22.2,<0.23.0`（作为依赖自动安装）
+- **dcc-mcp-core**：`dcc-mcp-core>=0.22.7,<0.23.0`（作为依赖自动安装）
 - **dcc-mcp-server**：≥ 0.18.21（默认 sidecar gateway 运行时，作为依赖自动安装）
 
 ## 方式一 — pip 安装到 mayapy
