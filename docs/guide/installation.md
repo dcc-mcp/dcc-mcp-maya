@@ -6,7 +6,7 @@
   verified — unit tests, `mayapy` standalone E2E, and GUI coexistence with
   the native MCP bridge; see [Maya 2027 Native MCP](./maya-2027-native-mcp.md))
 - **Python**: 3.7 – 3.12 (embedded in Maya)
-- **dcc-mcp-core**: `dcc-mcp-core>=0.22.2,<0.23.0` (auto-installed as a dependency)
+- **dcc-mcp-core**: `dcc-mcp-core>=0.22.7,<0.23.0` (auto-installed as a dependency)
 - **dcc-mcp-server**: ≥ 0.18.21 (auto-installed as dependency for the default sidecar gateway)
 
 ## Method 1 — pip into mayapy

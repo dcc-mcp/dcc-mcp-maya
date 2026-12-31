@@ -50,7 +50,7 @@ dependencies = [
     # schema version). Failing at dependency resolution is louder and cheaper than failing the
     # Install SOP contract tests. Runtime installs into a user's Maya stay permissive via
     # MAX_CORE_VERSION in install.py.
-    "dcc-mcp-core>=0.22.2,<0.23.0",
+    "dcc-mcp-core>=0.22.7,<0.23.0",
     "dcc-mcp-server>=0.22.2,<0.23.0",
 ]
 

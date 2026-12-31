@@ -136,8 +136,8 @@ def test_verify_import_uses_released_adapter_contract_for_pypi(monkeypatch, sour
             exec(commands[0][2], {})
     else:
         exec(commands[0][2], {})
-        sys.modules["dcc_mcp_core"].__version__ = "0.22.2"
-        with pytest.raises(SystemExit, match=r"loaded Core 0\.22\.2 \(test-core\.py\)"):
+        sys.modules["dcc_mcp_core"].__version__ = "0.22.7"
+        with pytest.raises(SystemExit, match=r"loaded Core 0\.22\.7 \(test-core\.py\)"):
             exec(commands[0][2], {})
 
 

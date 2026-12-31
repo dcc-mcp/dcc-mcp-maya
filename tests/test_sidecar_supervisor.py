@@ -314,6 +314,47 @@ def test_caller_metadata_file_in_extra_args_is_left_alone(monkeypatch, tmp_path)
     assert handle.metadata_file is None
 
 
+def test_unspecified_identity_is_unique_for_each_launch(monkeypatch):
+    monkeypatch.setattr("subprocess.Popen", lambda *args, **kwargs: _FakeProc())
+    kwargs = {
+        "binary_override": Path("dcc-mcp-server"),
+        "qt_port_override": 45555,
+        "start_qt_server_fn": lambda port: {"host": "127.0.0.1", "port": port, "qt_binding": "test"},
+    }
+    handles = [start_sidecar(**kwargs), start_sidecar(**kwargs)]
+    ids = [_flag_value(handle.command, "--instance-id") for handle in handles]
+    assert ids[0] != ids[1]
+    assert all(UUID(value).version == 4 for value in ids)
+    assert [h.launch_contract["readiness_selector"]["instance_id"] for h in handles] == ids
+
+
+@pytest.mark.parametrize("unsupported_kwarg", [False, True])
+def test_missing_launch_flag_refuses_unbound_process(monkeypatch, unsupported_kwarg):
+    import dcc_mcp_core.install_lifecycle as lifecycle
+
+    stopped = []
+
+    def drops_flag(**kwargs):
+        if unsupported_kwarg:
+            raise TypeError("build_sidecar_command() got an unexpected keyword argument 'instance_id'")
+        return {
+            "success": True,
+            "command": ["server", "sidecar"],
+            "readiness_selector": {"instance_id": kwargs["instance_id"]},
+        }
+
+    monkeypatch.setattr(lifecycle, "build_sidecar_command", drops_flag)
+    monkeypatch.setattr("subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("must not spawn"))
+    with pytest.raises(_supervisor.SidecarSpawnError, match="--instance-id|instance_id"):
+        start_sidecar(
+            binary_override=Path("dcc-mcp-server"),
+            qt_port_override=45555,
+            start_qt_server_fn=lambda port: {"host": "127.0.0.1", "port": port, "qt_binding": "test"},
+            stop_qt_server_fn=lambda: stopped.append(True),
+        )
+    assert stopped == [True]
+
+
 def test_start_sidecar_omits_invalid_instance_id(monkeypatch):
     captured = {}
 
@@ -364,6 +405,7 @@ def test_start_sidecar_falls_back_when_core_helper_lacks_discovery_mcp_url(monke
             "--gateway-port",
             str(kwargs["gateway_port"]),
         ]
+        command.extend(["--instance-id", kwargs["instance_id"]])
         return {
             "success": True,
             "role": "per-dcc-sidecar",
@@ -372,7 +414,7 @@ def test_start_sidecar_falls_back_when_core_helper_lacks_discovery_mcp_url(monke
             "environment": {"set": {"DCC_MCP_REGISTRY_DIR": str(registry_dir)}},
             "readiness_selector": {
                 "dcc_type": kwargs["dcc_type"],
-                "instance_id": None,
+                "instance_id": kwargs["instance_id"],
                 "host_rpc": kwargs["host_rpc"],
             },
             "recommended_next_action": "wait for readiness",

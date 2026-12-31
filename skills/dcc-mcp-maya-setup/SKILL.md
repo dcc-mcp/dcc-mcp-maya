@@ -61,7 +61,7 @@ The script:
 2. Installs this checkout into Maya with `mayapy -m pip install -e .`.
 3. Verifies adapter imports and checks Core against the loaded adapter's declared
    range. Local setup also checks that the range matches this checkout
-   (`dcc-mcp-core>=0.22.2,<0.23.0`).
+   (`dcc-mcp-core>=0.22.7,<0.23.0`).
 4. Writes reusable MCP JSON snippets under `.dcc-mcp/agent-setup/`.
 
 Use PyPI instead of the local checkout when setting up an end-user machine:
