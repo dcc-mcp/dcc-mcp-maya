@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.55](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.54...v0.9.55) (2026-12-31)
+
+
+### Features
+
+* confirm the Maya plug-in sidecar identity on demand ([05fbe6e](https://github.com/dcc-mcp/dcc-mcp-maya/commit/05fbe6ee9d658fe9919985c344c45dd800249294))
+* confirm the plug-in-owned Maya sidecar identity on demand ([cf960d3](https://github.com/dcc-mcp/dcc-mcp-maya/commit/cf960d34357b2f934e9346158ebbc3b9d99d9e1f))
+* verify scene-bound Maya selections on the main thread ([#683](https://github.com/dcc-mcp/dcc-mcp-maya/issues/683)) ([459adc6](https://github.com/dcc-mcp/dcc-mcp-maya/commit/459adc6db702829f79a125d1ab2689c55d4f7080))
+
 ## [0.9.54](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.53...v0.9.54) (2026-12-29)
 
 
