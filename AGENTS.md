@@ -38,7 +38,7 @@ a running server.
 
 `dcc-mcp-maya` exposes Maya tools over MCP Streamable HTTP. Its default sidecar isolates the server from the Maya UI thread and dispatches host API work through Maya-safe bridges; direct in-process mode remains available.
 
-**Current version:** 0.9.55 <!-- x-release-please-version -->
+**Current version:** 0.9.56 <!-- x-release-please-version -->
 **Core dependency:** `dcc-mcp-core>=0.22.7,<0.23.0`
 **Python:** 3.7+
 **Maya:** 2020+
