@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.56](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.55...v0.9.56) (2027-01-02)
+
+
+### Bug Fixes
+
+* confirm Maya dispatch readiness and await scene reuse ([fa7ebe2](https://github.com/dcc-mcp/dcc-mcp-maya/commit/fa7ebe29ed4e8d125fb62eef37980b75b05467e6))
+
 ## [0.9.55](https://github.com/dcc-mcp/dcc-mcp-maya/compare/v0.9.54...v0.9.55) (2026-12-31)
 
 
