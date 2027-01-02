@@ -6,7 +6,7 @@ Hosts :class:`MayaUiDispatcher`, built on core :class:`~dcc_mcp_core.HostUiDispa
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Tuple
+from typing import Any, Callable, Optional, Tuple
 
 from dcc_mcp_core import HostUiDispatcherBase
 
@@ -22,6 +22,12 @@ class MayaUiDispatcher(HostUiDispatcherBase):
 
     This class is **thread-safe**: ``submit()`` can be called from any thread.
     """
+
+    _on_first_drain: Optional[Callable[[], None]] = None
+
+    def on_first_drain(self, callback: Optional[Callable[[], None]]) -> None:
+        """Arm a one-shot readiness notification for the current server lifetime."""
+        self._on_first_drain = callback
 
     def poke_host_pump(self) -> None:
         """Nudge Maya to drain the queue if no pump is installed."""
@@ -39,6 +45,10 @@ class MayaUiDispatcher(HostUiDispatcherBase):
 
     def drain_queue(self, budget_ms: float) -> Tuple[int, int]:
         executed, remaining = super().drain_queue(budget_ms)
+        callback = self._on_first_drain
+        if callback is not None:
+            self._on_first_drain = None
+            callback()
         if executed > 0:
             logger.debug(
                 "MayaUiPump: drained %d job(s), %d remaining",

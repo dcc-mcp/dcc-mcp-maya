@@ -52,6 +52,21 @@ def _import_fresh():
 class TestMayaUiDispatcher:
     """Tests for MayaUiDispatcher."""
 
+    def test_readiness_is_one_shot_and_can_be_disarmed(self):
+        from dcc_mcp_maya.dispatcher import MayaUiDispatcher
+
+        dispatcher = MayaUiDispatcher()
+        calls = []
+        dispatcher.on_first_drain(lambda: calls.append("ready"))
+        assert not calls
+        dispatcher.drain_queue(8)
+        dispatcher.drain_queue(8)
+        assert calls == ["ready"]
+        dispatcher.on_first_drain(lambda: calls.append("stale"))
+        dispatcher.on_first_drain(None)
+        dispatcher.drain_queue(8)
+        assert calls == ["ready"]
+
     def test_submit_any_affinity_returns_payload(self):
         from dcc_mcp_maya.dispatcher import MayaUiDispatcher
 
