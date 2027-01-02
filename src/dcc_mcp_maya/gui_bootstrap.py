@@ -238,7 +238,9 @@ def _reusable_instance_result(
     }
 
 
-def _call_tool(mcp_url: str, tool_name: str, timeout_secs: float = 30.0) -> Dict[str, Any]:
+def _call_tool(
+    mcp_url: str, tool_name: str, timeout_secs: float = 30.0, *, arguments: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
     """Invoke one MCP tool on an existing instance via its existing endpoint.
 
     This uses the standard JSON-RPC ``tools/call`` wire method already used by
@@ -251,7 +253,7 @@ def _call_tool(mcp_url: str, tool_name: str, timeout_secs: float = 30.0) -> Dict
         "jsonrpc": "2.0",
         "id": "gui-bootstrap-" + uuid.uuid4().hex,
         "method": "tools/call",
-        "params": {"name": tool_name, "arguments": {}},
+        "params": {"name": tool_name, "arguments": arguments or {}},
     }
     request = urllib.request.Request(
         url,
@@ -284,6 +286,67 @@ def _call_tool(mcp_url: str, tool_name: str, timeout_secs: float = 30.0) -> Dict
         detail = result.get("message") or result.get("error") or result.get("content")
         return {"ok": False, "error": "tool failed: {}".format(detail)}
     return {"ok": True, "result": result}
+
+
+def _tool_payload(response: Dict[str, Any]) -> Dict[str, Any]:
+    """Read the structured MCP result or its JSON text equivalent."""
+    result = response.get("result")
+    if not isinstance(result, dict):
+        return {}
+    structured = result.get("structuredContent")
+    if isinstance(structured, dict):
+        return structured
+    content = result.get("content")
+    if isinstance(content, list):
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                try:
+                    value = json.loads(block.get("text", ""))
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(value, dict):
+                    return value
+    return result
+
+
+def _new_scene_on_instance(url: str, timeout_secs: float) -> Dict[str, Any]:
+    """Load the scene skill, submit once and wait for this exact Core job."""
+    deadline = time.monotonic() + timeout_secs
+
+    def invoke(name: str, **arguments: Any) -> Dict[str, Any]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {"ok": False, "error": "scene operation timed out"}
+        return _call_tool(url, name, remaining, arguments=arguments)
+
+    loaded = invoke("load_skill", skill_name="maya-scene")
+    if not loaded.get("ok"):
+        return loaded
+    if _tool_payload(loaded).get("loaded") is not True:
+        return {"ok": False, "error": "maya-scene load not confirmed"}
+    submitted = invoke("maya_scene__new_scene", force=False, safe_dirty_check=True)
+    if not submitted.get("ok"):
+        return submitted
+    payload = _tool_payload(submitted)
+    job_id = payload.get("core_job_id")
+    if not isinstance(job_id, str) or not job_id:
+        if payload.get("success") is True:
+            return submitted
+        return {"ok": False, "error": "scene replacement not confirmed"}
+
+    while True:
+        poll = invoke("jobs_get_status", job_id=job_id, include_result=True)
+        if not poll.get("ok"):
+            return {**poll, "core_job_id": job_id}
+        state = _tool_payload(poll)
+        if state.get("core_job_id") != job_id or state.get("tool") != "maya_scene__new_scene":
+            return {"ok": False, "error": "scene job identity mismatch", "core_job_id": job_id}
+        status = state.get("status")
+        if status not in ("queued", "running", "pending"):
+            result = state.get("result")
+            ok = status == "completed" and isinstance(result, dict) and result.get("success") is True
+            return {"ok": ok, "core_job_id": job_id, "status": status, "result": result}
+        time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
 
 
 def _parse_mcp_response(body: str) -> Any:
@@ -353,7 +416,7 @@ def launch_maya_gui(
                 process = subprocess.Popen(launch_args, env=env)
         if reusable is not None:
             if reusable.get("reuse_action") == "new_scene":
-                call = _call_tool(reusable.get("mcp_url") or "", "new_scene")
+                call = _new_scene_on_instance(reusable.get("mcp_url") or "", timeout)
                 reusable["scene_result"] = call
                 reusable["ready"] = bool(call.get("ok"))
             return reusable

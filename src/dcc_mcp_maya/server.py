@@ -513,6 +513,9 @@ class MayaMcpServer(DccServerBase):
             watch.uninstall()
             self._native_mcp_watch = None
         dispatcher = self._maya_dispatcher
+        disarm = getattr(dispatcher, "on_first_drain", None)
+        if callable(disarm):
+            disarm(None)
         if dispatcher is not None:
             try:
                 shutdown = getattr(dispatcher, "shutdown", None)
@@ -844,6 +847,21 @@ class MayaMcpServer(DccServerBase):
         """
         self._run_version_self_check()
         handle = super().start()
+        # An HTTP listener alone does not establish a working Maya dispatcher.
+        # Publish only for this embedded handle after its host pump has run.
+        dispatcher = self._maya_dispatcher
+        arm = getattr(dispatcher, "on_first_drain", None)
+        metadata = getattr(self._config, "instance_metadata", None) or {}
+        if callable(arm) and "dispatch_status" not in metadata:
+
+            def publish_ready() -> None:
+                if self._handle is handle and self._maya_dispatcher is dispatcher:
+                    try:
+                        handle.update_gateway_metadata({"dispatch_status": "ready"})
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("Could not publish Maya dispatcher readiness: %s", exc)
+
+            arm(publish_ready)
         # Core seeds the embedded registry row before this binding can stage
         # host-observed state.  Republish once the handle exists so the first
         # row carries the native MCP contract immediately (issue #630).

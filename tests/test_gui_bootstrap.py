@@ -429,10 +429,14 @@ def test_existing_routable_maya_is_reused_without_spawning_a_host(tmp_path, monk
     monkeypatch.setattr(gui_bootstrap.subprocess, "Popen", popen)
     dispatched = {}
 
-    def fake_call_tool(url, tool_name, timeout_secs=30.0):
+    def fake_call_tool(url, tool_name, timeout_secs=30.0, *, arguments):
+        if tool_name == "load_skill":
+            assert arguments == {"skill_name": "maya-scene"}
+            return {"ok": True, "result": {"loaded": True}}
+        assert arguments == {"force": False, "safe_dirty_check": True}
         dispatched["url"] = url
         dispatched["tool"] = tool_name
-        return {"ok": True, "result": {}}
+        return {"ok": True, "result": {"success": True}}
 
     monkeypatch.setattr(gui_bootstrap, "_call_tool", fake_call_tool)
 
@@ -450,7 +454,7 @@ def test_existing_routable_maya_is_reused_without_spawning_a_host(tmp_path, monk
     assert result["instance_id"] == "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
     assert result["ready"] is True
     if replace_scene:
-        assert dispatched == {"url": "http://127.0.0.1:18080/mcp", "tool": "new_scene"}
+        assert dispatched == {"url": "http://127.0.0.1:18080/mcp", "tool": "maya_scene__new_scene"}
         assert result["scene_result"]["ok"] is True
     else:
         assert not dispatched
@@ -1097,3 +1101,65 @@ def test_unknown_or_dirty_gui_state_never_authorizes_a_fresh_process(tmp_path, m
     result = launch_maya_gui(maya_executable=executable, registry_base=tmp_path, replace_scene=True)
     assert result["reuse_action"] == "blocked"
     assert not result["ready"]
+
+
+@pytest.mark.parametrize(
+    "terminal",
+    [
+        {"core_job_id": "wrong-job", "status": "completed", "result": {"success": True}},
+        {"tool": "other", "status": "completed", "result": {"success": True}},
+        {"status": "cancelled"},
+        {"status": "failed"},
+        {"status": "completed", "result": {"success": False}},
+        {"status": "completed", "result": {}},
+    ],
+)
+def test_scene_reuse_never_replays_or_accepts_an_unconfirmed_job(monkeypatch, terminal):
+    responses = [
+        {"ok": True, "result": {"content": [{"type": "text", "text": '{"loaded":true}'}]}},
+        {"ok": True, "result": {"structuredContent": {"core_job_id": "job-a"}}},
+        {
+            "ok": True,
+            "result": {
+                "structuredContent": {
+                    "core_job_id": "job-a",
+                    "tool": "maya_scene__new_scene",
+                    **terminal,
+                }
+            },
+        },
+    ]
+    call = MagicMock(side_effect=responses)
+    monkeypatch.setattr(gui_bootstrap, "_call_tool", call)
+    result = gui_bootstrap._new_scene_on_instance("http://127.0.0.1:18080/mcp", 1)
+    assert not result["ok"]
+    assert result["core_job_id"] == "job-a"
+    assert [item[0][1] for item in call.call_args_list] == [
+        "load_skill",
+        "maya_scene__new_scene",
+        "jobs_get_status",
+    ]
+
+
+def test_scene_reuse_requires_confirmed_skill_load(monkeypatch):
+    call = MagicMock(return_value={"ok": True, "result": {"loaded": False}})
+    monkeypatch.setattr(gui_bootstrap, "_call_tool", call)
+    assert not gui_bootstrap._new_scene_on_instance("http://127.0.0.1:18080/mcp", 1)["ok"]
+    call.assert_called_once()
+
+
+def test_scene_timeout_after_submission_preserves_job_identity(monkeypatch):
+    clock = MagicMock()
+    clock.monotonic.side_effect = [0, 0, 0, 2]
+    monkeypatch.setattr(gui_bootstrap, "time", clock)
+    call = MagicMock(
+        side_effect=[
+            {"ok": True, "result": {"loaded": True}},
+            {"ok": True, "result": {"core_job_id": "pending-a"}},
+        ]
+    )
+    monkeypatch.setattr(gui_bootstrap, "_call_tool", call)
+    result = gui_bootstrap._new_scene_on_instance("http://127.0.0.1:18080/mcp", 1)
+    assert result["ok"] is False
+    assert result["core_job_id"] == "pending-a"
+    assert call.call_count == 2

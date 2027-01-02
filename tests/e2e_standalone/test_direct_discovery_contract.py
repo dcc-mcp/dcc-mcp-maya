@@ -22,7 +22,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -321,3 +323,109 @@ class TestDirectDiscoveryContract:
         assert payload.get("total", 0) == len(candidates), (
             "total must count only candidates when no tools matched: {!r}".format(payload)
         )
+
+
+def test_consecutive_tasks_reuse_live_unbound_maya(tmp_path, monkeypatch):
+    """Exercise the CLI against the real embedded Maya registration without launch permission."""
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import patch
+
+    from dcc_mcp_maya import gui_bootstrap
+
+    from ._support import cmds
+
+    _new_scene()
+    registry = tmp_path / "registry"
+    registry.mkdir()
+    monkeypatch.setenv("DCC_MCP_REGISTRY_DIR", str(registry))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        gateway_port = sock.getsockname()[1]
+    monkeypatch.setenv("DCC_MCP_GATEWAY_PORT", str(gateway_port))
+    monkeypatch.setenv("DCC_MCP_GATEWAY_IDLE_TIMEOUT_SECS", "5")
+    server = MayaMcpServer(port=0, registry_dir=str(registry), gateway_port=gateway_port, enable_gateway_failover=True)
+    server.register_builtin_actions()
+    server.start()
+    try:
+        deadline = time.monotonic() + 16
+        while True:
+            server._maya_dispatcher.drain_queue(8)
+            inventory = _cli_inventory(registry)
+            if inventory["total"] == 1 and inventory["instances"][0]["metadata"].get("dispatch_status") == "ready":
+                break
+            assert time.monotonic() < deadline, "embedded dispatcher did not publish readiness"
+            time.sleep(0.25)
+        assert inventory["total"] == 1
+        first = inventory["instances"][0]
+        assert first["instance_id"] == server.instance_id
+        assert first["pid"] == os.getpid()
+        project = tmp_path / "shot"
+        plan = project / ".dcc-mcp"
+        plan.mkdir(parents=True)
+        (project / "workspace.mel").touch()
+        (plan / "launch-plan.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "dcc_type": "maya",
+                    "executable": str(Path(sys.executable).resolve()),
+                    "argv": ["{executable}", "--version", "{project}"],
+                    "version": cmds.about(version=True),
+                    "project_markers": ["workspace.mel"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        command = ["start-instance", "--dcc-type", "maya", "--project", str(project)]
+        proc = _cli_registry_command(registry, command)
+        assert proc.returncode == 0
+        response = json.loads(proc.stdout)
+        assert response["reused"] is True
+        assert response["launched"] is False
+        assert response["instance_id"] == first["instance_id"]
+        cmds.polyCube(name="savedMarker")
+        cmds.file(rename=str(project / "shot.ma"))
+        cmds.file(save=True, type="mayaAscii")
+        assert not cmds.file(query=True, modified=True)
+
+        def request_new_scene():
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                result = pool.submit(
+                    gui_bootstrap.launch_maya_gui,
+                    maya_executable=sys.executable,
+                    registry_base=registry,
+                    log_path=tmp_path / "launch.jsonl",
+                    replace_scene=True,
+                    timeout_secs=20,
+                )
+                deadline = time.monotonic() + 22
+                while not result.done() and time.monotonic() < deadline:
+                    server._maya_dispatcher.drain_queue(8)
+                    time.sleep(0.005)
+                return result.result(timeout=1)
+
+        monkeypatch.setattr(gui_bootstrap, "_MAYA_GUI_LOCK_PATH", tmp_path / "launch.lock")
+        with patch.object(subprocess, "Popen", side_effect=AssertionError("unexpected replacement host")):
+            clean = request_new_scene()
+        assert clean["ready"] and clean["reused"], clean
+        assert clean["instance_id"] == first["instance_id"]
+        assert clean["maya_pid"] == os.getpid()
+        assert not cmds.objExists("savedMarker")
+        cmds.polyCube(name="dirtyMarker")
+        second = _cli_registry_command(registry, command + ["--instance-id", first["instance_id"]])
+        assert second.returncode == 0
+        reused = json.loads(second.stdout)
+        assert reused["reused"] and not reused["launched"]
+        assert reused["instance_id"] == first["instance_id"]
+        with patch.object(subprocess, "Popen", side_effect=AssertionError("unexpected replacement host")):
+            dirty = request_new_scene()
+        assert not dirty["ready"], dirty
+        assert dirty["scene_result"]["result"]["context"]["scene_modified"] is True
+        assert cmds.objExists("dirtyMarker")
+        assert cmds.file(query=True, modified=True)
+        final = _cli_inventory(registry)
+        assert final["total"] == 1
+        assert final["instances"][0]["pid"] == os.getpid()
+        assert final["instances"][0]["instance_id"] == first["instance_id"]
+    finally:
+        server.stop()
