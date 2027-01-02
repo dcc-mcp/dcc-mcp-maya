@@ -345,7 +345,7 @@ def test_consecutive_tasks_reuse_live_unbound_maya(tmp_path, monkeypatch):
     monkeypatch.setenv("DCC_MCP_GATEWAY_IDLE_TIMEOUT_SECS", "5")
     server = MayaMcpServer(port=0, registry_dir=str(registry), gateway_port=gateway_port, enable_gateway_failover=True)
     server.register_builtin_actions()
-    server.start()
+    handle = server.start()
     try:
         deadline = time.monotonic() + 16
         while True:
@@ -377,12 +377,7 @@ def test_consecutive_tasks_reuse_live_unbound_maya(tmp_path, monkeypatch):
             encoding="utf-8",
         )
         command = ["start-instance", "--dcc-type", "maya", "--project", str(project)]
-        proc = _cli_registry_command(registry, command)
-        assert proc.returncode == 0
-        response = json.loads(proc.stdout)
-        assert response["reused"] is True
-        assert response["launched"] is False
-        assert response["instance_id"] == first["instance_id"]
+        assert not first["metadata"].get("dcc_mcp_project")
         cmds.polyCube(name="savedMarker")
         cmds.file(rename=str(project / "shot.ma"))
         cmds.file(save=True, type="mayaAscii")
@@ -411,6 +406,23 @@ def test_consecutive_tasks_reuse_live_unbound_maya(tmp_path, monkeypatch):
         assert clean["instance_id"] == first["instance_id"]
         assert clean["maya_pid"] == os.getpid()
         assert not cmds.objExists("savedMarker")
+        # The GUI has now adopted an unbound host. Explicitly open the test
+        # workspace before asking the published project-bound CLI to reuse it.
+        cmds.workspace(str(project), openWorkspace=True)
+        workspace = Path(cmds.workspace(query=True, rootDirectory=True)).resolve()
+        assert workspace == project.resolve()
+        handle.update_gateway_metadata({"dcc_mcp_project": str(workspace)})
+        deadline = time.monotonic() + 16
+        while _cli_inventory(registry)["instances"][0]["metadata"].get("dcc_mcp_project") != str(workspace):
+            assert time.monotonic() < deadline, "project binding was not published"
+            server._maya_dispatcher.drain_queue(8)
+            time.sleep(0.25)
+        proc = _cli_registry_command(registry, command)
+        assert proc.returncode == 0
+        response = json.loads(proc.stdout)
+        assert response["reused"] is True
+        assert response["launched"] is False
+        assert response["instance_id"] == first["instance_id"]
         cmds.polyCube(name="dirtyMarker")
         second = _cli_registry_command(registry, command + ["--instance-id", first["instance_id"]])
         assert second.returncode == 0
